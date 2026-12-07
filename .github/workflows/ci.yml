@@ -42,8 +42,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Typecheck PWA & GCP Function
+        run: |
+          npm run typecheck
+          ./node_modules/.bin/tsc -p gcp-function/tsconfig.json --noEmit
 
       - name: Run unit tests & Tier 1 formal verification
         run: npm test
@@ -79,12 +81,144 @@ jobs:
           path: playwright-report/
           retention-days: 7
 
+  deploy-gcp-function:
+    needs: [verify]
+    if: github.event_name != 'pull_request' && vars.GCP_PROJECT_ID != ''
+    runs-on: ubuntu-latest
+    outputs:
+      proxy_url: ${{ steps.deploy.outputs.proxy_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: gcp-function/package-lock.json
+
+      - name: Load deploy config from gcp-function/deploy.config.json
+        id: cfg
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const cfg = JSON.parse(fs.readFileSync("gcp-function/deploy.config.json", "utf8"));
+            const out = [
+              `function_name=${cfg.functionName}`,
+              `region=${cfg.region}`,
+              `runtime=${cfg.runtime}`,
+              `entry_point=${cfg.entryPoint}`,
+              `memory=${cfg.memory}`,
+              `timeout=${cfg.timeoutSeconds}s`,
+              `max_instances=${cfg.maxInstances}`,
+              `min_instances=${cfg.minInstances}`,
+              `concurrency=${cfg.concurrency}`,
+              `allow_unauthenticated=${cfg.allowUnauthenticated ? "true" : "false"}`,
+              `allowed_origins=${(cfg.allowedOrigins || []).join(",")}`,
+            ];
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n");
+          '
+
+      - name: Build GCP Cloud Function
+        working-directory: gcp-function
+        run: |
+          npm ci
+          npm run build
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Authenticate to Google Cloud (Service Account Key fallback)
+        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GCP_SA_KEY != ''
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Setup gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Deploy Cloud Function (Gen 2) from gcp-function/deploy.config.json
+        id: deploy
+        run: |
+          AUTH_FLAG="--no-allow-unauthenticated"
+          if [[ "${{ steps.cfg.outputs.allow_unauthenticated }}" == "true" ]]; then
+            AUTH_FLAG="--allow-unauthenticated"
+          fi
+
+          gcloud functions deploy "${{ steps.cfg.outputs.function_name }}" \
+            --gen2 \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${{ steps.cfg.outputs.region }}" \
+            --runtime="${{ steps.cfg.outputs.runtime }}" \
+            --source=./gcp-function \
+            --entry-point="${{ steps.cfg.outputs.entry_point }}" \
+            --memory="${{ steps.cfg.outputs.memory }}" \
+            --timeout="${{ steps.cfg.outputs.timeout }}" \
+            --max-instances="${{ steps.cfg.outputs.max_instances }}" \
+            --min-instances="${{ steps.cfg.outputs.min_instances }}" \
+            --concurrency="${{ steps.cfg.outputs.concurrency }}" \
+            --trigger-http \
+            ${AUTH_FLAG} \
+            --set-env-vars="^|^ALLOWED_ORIGINS=${{ steps.cfg.outputs.allowed_origins }}"
+
+          PROXY_URL="$(gcloud functions describe "${{ steps.cfg.outputs.function_name }}" \
+            --gen2 \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${{ steps.cfg.outputs.region }}" \
+            --format='value(serviceConfig.uri)')"
+
+          echo "proxy_url=${PROXY_URL}" >> "$GITHUB_OUTPUT"
+          echo "### Deployed GCP Cloud Function" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **URL:** \`${PROXY_URL}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Region:** \`${{ steps.cfg.outputs.region }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+          # Post-deploy /health smoke check
+          curl -fsSL "${PROXY_URL}/health" | grep -q '"ok":true'
+
+  deploy-pages:
+    needs: [verify, deploy-gcp-function]
+    if: always() && github.event_name != 'pull_request' && needs.verify.result == 'success' && (needs.deploy-gcp-function.result == 'success' || needs.deploy-gcp-function.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build production PWA wired to deployed GCP proxy URL
+        run: npm run build
+        env:
+          VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH || '/receipt_monitor/' }}
+          VITE_LIDL_PROXY_URL: ${{ needs.deploy-gcp-function.outputs.proxy_url || vars.VITE_LIDL_PROXY_URL || '' }}
+
       - name: Add .nojekyll safeguard
-        if: github.event_name != 'pull_request'
         run: touch dist/.nojekyll
 
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
       - name: Upload GitHub Pages artifact
-        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

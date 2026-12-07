@@ -24,6 +24,7 @@ Live inspection of `https://www.lidl.ro/mla/` revealed three critical technical 
 - Proxy endpoint resolution MUST check `window.__RECEIPT_MONITOR_PROXY_URL__` before `import.meta.env.VITE_LIDL_PROXY_URL` and local user config so E2E runs never leak live network traffic.
 - Credentials (`refresh_token`, `Cookie`, PKCE `code`) MUST NEVER be committed to git, logged to console, or stored in URL query strings.
 - The GCP Cloud Function MUST validate CORS origin allowlists (when configured), bound outbound request timeouts, and never persist user tokens to disk.
+- All GCP Cloud Function deployment parameters (`functionName`, `region`, `runtime`, `memory`, `timeoutSeconds`, `maxInstances`, `concurrency`, `allowedOrigins`) MUST live in [`gcp-function/deploy.config.json`](../gcp-function/deploy.config.json) and be consumed directly by [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) so CI deploys both the Cloud Function (via keyless Workload Identity Federation or SA fallback) and wires its resulting HTTPS URI into the GitHub Pages PWA build automatically.
 
 ## Consequences & Trade-offs
 - **Pros:** Keeps user receipt history private and local-first on-device while cleanly overcoming browser CORS and Romania's web-portal `NATIVE` receipt limitation via a tiny, cheap, stateless Cloud Function.

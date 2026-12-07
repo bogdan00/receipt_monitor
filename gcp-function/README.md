@@ -15,22 +15,22 @@ Stateless Google Cloud Function (2nd Gen, Node 22) providing a CORS-safe bridge 
 
 Zero credentials are logged or persisted server-side.
 
-## Deploy to Google Cloud Functions (2nd Gen)
+## Config-as-Code Deployment via GitHub Actions (Recommended)
+
+All deployment parameters (`functionName`, `region`, `runtime`, `memory`, `timeoutSeconds`, `maxInstances`, `concurrency`, `allowedOrigins`) live in [`deploy.config.json`](./deploy.config.json) and are consumed directly by [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
+
+### One-Time Keyless Setup (Workload Identity Federation)
+Run [`bootstrap-wif.sh`](./bootstrap-wif.sh) once from any machine signed into `gcloud`:
 
 ```bash
-cd gcp-function
-npm install
-npm run build
-
-gcloud functions deploy lidlReceiptProxy \
-  --gen2 \
-  --runtime=nodejs22 \
-  --region=europe-west1 \
-  --source=. \
-  --entry-point=lidlReceiptProxy \
-  --trigger-http \
-  --allow-unauthenticated \
-  --set-env-vars="ALLOWED_ORIGINS=https://<your-github-user>.github.io,http://localhost:5173"
+./gcp-function/bootstrap-wif.sh <YOUR_GCP_PROJECT_ID> bogdan00/receipt_monitor
 ```
 
-Copy the resulting `https://...run.app` URL into the PWA's **Sync** tab (or set `VITE_LIDL_PROXY_URL` at build time).
+This idempotent script enables the required APIs, creates a minimal-privilege deployer Service Account, binds GitHub OIDC Workload Identity Federation strictly to `bogdan00/receipt_monitor`, and sets the 3 non-secret GitHub repository variables (`GCP_PROJECT_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`).
+
+*(Alternative: instead of WIF, set repo variable `GCP_PROJECT_ID` and repo secret `GCP_SA_KEY` with a Service Account JSON key.)*
+
+Once configured, every push to `main` (or manual **CI & Deploy** workflow dispatch):
+1. Runs full verification (`typecheck`, Tier 1 formal & unit, Tier 2 Z3 SMT, production build, Playwright E2E).
+2. Deploys `lidlReceiptProxy` to Google Cloud Functions (Gen 2) using `deploy.config.json` and runs a `/health` smoke check.
+3. Rebuilds and deploys the PWA to **GitHub Pages** with `VITE_LIDL_PROXY_URL` automatically wired to the deployed Cloud Function URL.

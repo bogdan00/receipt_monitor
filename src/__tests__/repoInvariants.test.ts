@@ -246,4 +246,41 @@ describe('Repository E2E, CUJ, ADR & systemic guardrail invariants', () => {
       expect(ciYml).toContain(requiredCmd);
     }
   });
+
+  it('keeps GCP Cloud Function deployment config in code (gcp-function/deploy.config.json) synced with entrypoint and CI workflow', () => {
+    const cfgPath = path.join(REPO_ROOT, 'gcp-function/deploy.config.json');
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+      functionName: string;
+      region: string;
+      runtime: string;
+      entryPoint: string;
+      memory: string;
+      timeoutSeconds: number;
+      maxInstances: number;
+      allowedOrigins: string[];
+    };
+
+    expect(cfg.functionName).toMatch(/^[a-zA-Z][a-zA-Z0-9_-]{2,}$/);
+    expect(cfg.region).toMatch(/^[a-z]+-[a-z]+\d+$/);
+    expect(cfg.runtime).toBe('nodejs22');
+    expect(cfg.timeoutSeconds).toBeGreaterThanOrEqual(10);
+    expect(cfg.maxInstances).toBeGreaterThanOrEqual(1);
+    expect(cfg.allowedOrigins).toContain('https://bogdan00.github.io');
+
+    const indexSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'gcp-function/src/index.ts'),
+      'utf8',
+    );
+    expect(indexSrc).toContain(`export async function ${cfg.entryPoint}(`);
+
+    expect(
+      fs.existsSync(path.join(REPO_ROOT, 'gcp-function/package-lock.json')),
+      'gcp-function/package-lock.json must exist for deterministic `npm ci` in GitHub Actions',
+    ).toBe(true);
+
+    const ciYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+    expect(ciYml).toContain('gcp-function/deploy.config.json');
+    expect(ciYml).toContain('deploy-gcp-function');
+    expect(ciYml).toContain('deploy-pages');
+  });
 });
