@@ -282,5 +282,7 @@ describe('Repository E2E, CUJ, ADR & systemic guardrail invariants', () => {
     expect(ciYml).toContain('gcp-function/deploy.config.json');
     expect(ciYml).toContain('deploy-gcp-function');
     expect(ciYml).toContain('deploy-pages');
+    // GitHub Actions rejects `secrets.*` inside job/step `if:` expressions
+    expect(ciYml).not.toMatch(/^\s*if:.*\bsecrets\./m);
   });
 });
