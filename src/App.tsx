@@ -1,0 +1,600 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AppThemeId,
+  LidlSyncMode,
+  ProductAlias,
+  ProductForecast,
+  Receipt,
+  SyncCheckpoint,
+  TrackedProduct,
+} from './types/models';
+import {
+  clearAllData,
+  createDefaultSyncCheckpoint,
+  deleteProductAlias,
+  deleteReceiptById,
+  exportBackupPayload,
+  importBackupBundle,
+  loadAllData,
+  PRIMARY_SYNC_CHECKPOINT_ID,
+  recoverInterruptedSyncs,
+  saveProductAlias,
+  saveReceipt,
+  saveSyncCheckpoint,
+  saveTrackedProduct,
+  upsertReceipts,
+} from './storage/db';
+import {
+  loadCountryCode,
+  loadSavedProxyUrl,
+  loadShoppingHorizonDays,
+  loadSyncMode,
+  loadThemePreference,
+  saveCountryCode,
+  saveProxyUrl,
+  saveShoppingHorizonDays,
+  saveSyncMode,
+  saveThemePreference,
+} from './storage/prefs';
+import { computePantryForecasts } from './domain/forecast';
+import {
+  createDefaultTrackedProduct,
+  patchReceiptNotes,
+  patchTrackedProduct,
+} from './domain/entityMutations';
+import {
+  buildManualPurchaseReceipt,
+  parseReceiptImportText,
+} from './domain/receiptParser';
+import { generateSampleReceipts } from './domain/sampleData';
+import { fetchProxySyncBatch, resolveProxyBaseUrl } from './api/lidlProxyClient';
+import { useSyncCoordinator } from './sync/useSyncCoordinator';
+import { classifySyncStatus } from './utils/statusClassifier';
+import { PantryView } from './views/PantryView';
+import { ShoppingListView } from './views/ShoppingListView';
+import { ReceiptsView } from './views/ReceiptsView';
+import { SyncView } from './views/SyncView';
+import { ProductDetailSheet } from './components/ProductDetailSheet';
+import { ReceiptDetailSheet } from './components/ReceiptDetailSheet';
+
+type TabId = 'pantry' | 'shop' | 'receipts' | 'sync';
+
+type OverlayState =
+  | { kind: 'none' }
+  | { kind: 'product'; productKey: string }
+  | { kind: 'receipt'; receiptId: string };
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<TabId>('pantry');
+  const [overlay, setOverlay] = useState<OverlayState>({ kind: 'none' });
+  const overlayPushedRef = useRef(false);
+
+  const [theme, setTheme] = useState<AppThemeId>(() => loadThemePreference());
+  const [horizonDays, setHorizonDays] = useState<number>(() => loadShoppingHorizonDays());
+  const [proxyUrl, setProxyUrl] = useState<string>(() => resolveProxyBaseUrl(loadSavedProxyUrl()));
+  const [syncMode, setSyncMode] = useState<LidlSyncMode>(() => loadSyncMode());
+  const [country, setCountry] = useState<string>(() => loadCountryCode());
+
+  // Ephemeral session-only credentials (never persisted to localStorage or IndexedDB)
+  const [refreshToken, setRefreshToken] = useState('');
+  const [mlaCookie, setMlaCookie] = useState('');
+  const [syncDiagnostics, setSyncDiagnostics] = useState<string[]>([]);
+
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [products, setProducts] = useState<TrackedProduct[]>([]);
+  const [aliases, setAliases] = useState<ProductAlias[]>([]);
+  const [syncCheckpoint, setSyncCheckpoint] = useState<SyncCheckpoint>(() =>
+    createDefaultSyncCheckpoint(),
+  );
+  const [bootReady, setBootReady] = useState(false);
+
+  // Monotonic stale-read guard (ADR-03 / Guide 04)
+  const reloadSeqRef = useRef(0);
+
+  const reloadFromDb = useCallback(async () => {
+    const seq = ++reloadSeqRef.current;
+    const snapshot = await loadAllData();
+    if (seq !== reloadSeqRef.current) return;
+    setReceipts(snapshot.receipts);
+    setProducts(snapshot.products);
+    setAliases(snapshot.aliases);
+    setSyncCheckpoint(snapshot.syncCheckpoint);
+  }, []);
+
+  // Boot: run idempotent crash recovery BEFORE loading UI data
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      await recoverInterruptedSyncs();
+      await reloadFromDb();
+      if (active) setBootReady(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [reloadFromDb]);
+
+  // History-backed overlay dismissal so mobile/browser Back closes sheets cleanly
+  useEffect(() => {
+    const onPopState = (ev: PopStateEvent) => {
+      const st = ev.state as { overlay?: OverlayState } | null;
+      if (st?.overlay) {
+        overlayPushedRef.current = true;
+        setOverlay(st.overlay);
+      } else {
+        overlayPushedRef.current = false;
+        setOverlay({ kind: 'none' });
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const openOverlay = useCallback((next: Exclude<OverlayState, { kind: 'none' }>) => {
+    setOverlay(next);
+    try {
+      if (overlayPushedRef.current) {
+        window.history.replaceState({ overlay: next }, '');
+      } else {
+        window.history.pushState({ overlay: next }, '');
+        overlayPushedRef.current = true;
+      }
+    } catch {
+      // Fallback if History API is restricted
+    }
+  }, []);
+
+  const closeOverlay = useCallback(() => {
+    setOverlay({ kind: 'none' });
+    if (overlayPushedRef.current) {
+      overlayPushedRef.current = false;
+      try {
+        window.history.back();
+      } catch {
+        // Ignore history restriction
+      }
+    }
+  }, []);
+
+  // Multi-batch incremental sync executor with fresh DB checkpoint reads & phase-split safety
+  const executeSync = useCallback(
+    async ({ signal }: { signal: AbortSignal }) => {
+      const now = Date.now();
+      const checkpointStart: SyncCheckpoint = {
+        ...syncCheckpoint,
+        id: PRIMARY_SYNC_CHECKPOINT_ID,
+        status: 'syncing',
+        lastMode: syncMode,
+        lastError: undefined,
+        updatedAt: now,
+      };
+      await saveSyncCheckpoint(checkpointStart);
+      await reloadFromDb();
+
+      let totalAdded = 0;
+      let totalNativeOnly = 0;
+      const allDiagnostics: string[] = [];
+      let currentPage = 1;
+      let currentRefresh = refreshToken;
+      let hasMore = true;
+      const MAX_PAGES = 10;
+
+      try {
+        while (hasMore && currentPage <= MAX_PAGES) {
+          // Always re-read fresh known IDs from IndexedDB before each batch/retry
+          const freshSnapshot = await loadAllData();
+          const knownIds = freshSnapshot.receipts.flatMap((r) =>
+            r.sourceId ? [r.sourceId, r.id] : [r.id],
+          );
+
+          const batch = await fetchProxySyncBatch(
+            {
+              proxyUrl,
+              mode: syncMode,
+              country,
+              languageCode: `${country.toLowerCase()}-${country}`,
+              refreshToken: currentRefresh,
+              cookie: mlaCookie,
+              knownIds,
+              page: currentPage,
+              signal,
+            },
+            Date.now(),
+          );
+
+          if (batch.rotatedRefreshToken) {
+            currentRefresh = batch.rotatedRefreshToken;
+            setRefreshToken(batch.rotatedRefreshToken);
+          }
+
+          if (batch.receipts.length > 0) {
+            const upsertRes = await upsertReceipts(batch.receipts, Date.now());
+            totalAdded += upsertRes.addedCount + upsertRes.upgradedCount;
+            // Live progressive in-place refresh after each batch persists
+            await reloadFromDb();
+          }
+
+          totalNativeOnly += batch.nativeOnlyCount;
+          allDiagnostics.push(...batch.diagnostics);
+          hasMore = batch.hasMore && batch.nextPage !== null;
+          currentPage = batch.nextPage ?? currentPage + 1;
+        }
+
+        setSyncDiagnostics(Array.from(new Set(allDiagnostics)));
+        await saveSyncCheckpoint({
+          id: PRIMARY_SYNC_CHECKPOINT_ID,
+          status: 'synced',
+          lastSyncedAt: Date.now(),
+          lastMode: syncMode,
+          nativeOnlyCount: totalNativeOnly,
+          lastImportedCount: totalAdded,
+          lastError: undefined,
+          updatedAt: Date.now(),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await saveSyncCheckpoint({
+          ...checkpointStart,
+          status: totalAdded > 0 ? 'partial_error' : 'error',
+          nativeOnlyCount: totalNativeOnly,
+          lastImportedCount: totalAdded,
+          lastError: msg,
+          updatedAt: Date.now(),
+        });
+        throw err;
+      }
+    },
+    [country, mlaCookie, proxyUrl, refreshToken, reloadFromDb, syncCheckpoint, syncMode],
+  );
+
+  const coordinator = useSyncCoordinator({
+    executeSync,
+    onDataChanged: reloadFromDb,
+  });
+
+  const forecasts = useMemo(
+    () => computePantryForecasts(receipts, products, aliases, { horizonDays }),
+    [receipts, products, aliases, horizonDays],
+  );
+
+  const selectedProduct: ProductForecast | undefined =
+    overlay.kind === 'product'
+      ? forecasts.find((f) => f.productKey === overlay.productKey)
+      : undefined;
+
+  const selectedReceipt: Receipt | undefined =
+    overlay.kind === 'receipt'
+      ? receipts.find((r) => r.id === overlay.receiptId)
+      : undefined;
+
+  const handleToggleTheme = () => {
+    const next: AppThemeId = theme === 'light' ? 'pitch-oled' : 'light';
+    saveThemePreference(next);
+    setTheme(next);
+  };
+
+  const handleHorizonChange = (days: number) => {
+    const saved = saveShoppingHorizonDays(days);
+    setHorizonDays(saved);
+  };
+
+  const handleProxyUrlChange = (url: string) => {
+    setProxyUrl(url);
+    saveProxyUrl(url);
+  };
+
+  const handleSyncModeChange = (mode: LidlSyncMode) => {
+    setSyncMode(mode);
+    saveSyncMode(mode);
+  };
+
+  const handleCountryChange = (nextCountry: string) => {
+    setCountry(nextCountry);
+    saveCountryCode(nextCountry);
+  };
+
+  const getOrCreateProduct = (productKey: string, now: number): TrackedProduct => {
+    const existing = products.find((p) => p.productKey === productKey);
+    if (existing) return existing;
+    const f = forecasts.find((item) => item.productKey === productKey);
+    return createDefaultTrackedProduct(
+      productKey,
+      f?.displayName ?? productKey,
+      f?.category ?? 'Pantry',
+      now,
+    );
+  };
+
+  const handleUpdateProduct = async (
+    productKey: string,
+    patch: Partial<Omit<TrackedProduct, 'productKey'>>,
+  ) => {
+    const now = Date.now();
+    const base = getOrCreateProduct(productKey, now);
+    const updated = patchTrackedProduct(base, patch, now);
+    setProducts((prev) => {
+      const idx = prev.findIndex((p) => p.productKey === productKey);
+      if (idx === -1) return [...prev, updated];
+      const next = prev.slice();
+      next[idx] = updated;
+      return next;
+    });
+    await saveTrackedProduct(updated);
+    await reloadFromDb();
+  };
+
+  const handleMarkOutNow = async (productKey: string) => {
+    const now = Date.now();
+    await handleUpdateProduct(productKey, {
+      markedOutAt: now,
+      manualRemainingQty: 0,
+      manualRemainingUpdatedAt: now,
+      checkedOnShoppingList: false,
+    });
+  };
+
+  const handleRestockToday = async (product: ProductForecast) => {
+    const now = Date.now();
+    const receipt = buildManualPurchaseReceipt(
+      product.displayName,
+      Math.max(1, product.lastPurchaseQty),
+      product.lastUnitPrice,
+      new Date(now).toISOString(),
+      now,
+    );
+    // Align item's productKey to the canonical staple so forecast updates immediately
+    if (receipt.items[0]) {
+      receipt.items[0].productKey = product.productKey;
+      receipt.items[0].unit = product.unit;
+      receipt.items[0].packSize = 1;
+    }
+    await upsertReceipts([receipt], now);
+    await handleUpdateProduct(product.productKey, {
+      markedOutAt: undefined,
+      manualRemainingQty: undefined,
+      manualRemainingUpdatedAt: undefined,
+      checkedOnShoppingList: false,
+    });
+  };
+
+  const handleSetManualRemaining = async (productKey: string, qty: number) => {
+    const now = Date.now();
+    await handleUpdateProduct(productKey, {
+      manualRemainingQty: Math.max(0, qty),
+      manualRemainingUpdatedAt: now,
+      markedOutAt: qty <= 0 ? now : undefined,
+    });
+  };
+
+  const handleMergeAlias = async (fromKey: string, intoKey: string) => {
+    if (!fromKey || !intoKey || fromKey === intoKey) return;
+    const alias: ProductAlias = {
+      fromKey,
+      intoKey,
+      mergedAt: Date.now(),
+    };
+    await saveProductAlias(alias);
+    await reloadFromDb();
+  };
+
+  const handleRemoveAlias = async (fromKey: string) => {
+    await deleteProductAlias(fromKey);
+    await reloadFromDb();
+  };
+
+  const handleLoadSampleData = async () => {
+    const sample = generateSampleReceipts(Date.now());
+    await upsertReceipts(sample, Date.now());
+    await reloadFromDb();
+  };
+
+  const handleImportRawText = async (rawText: string) => {
+    const now = Date.now();
+    const parsed = parseReceiptImportText(rawText, now);
+    const res = await importBackupBundle(
+      parsed.receipts,
+      parsed.products,
+      parsed.aliases,
+      now,
+    );
+    await reloadFromDb();
+    return {
+      ...res,
+      nativeOnlyCount: parsed.nativeOnlyCount,
+      warnings: parsed.warnings,
+    };
+  };
+
+  const handleManualQuickLog = async (name: string, qty: number, unitPrice: number) => {
+    const now = Date.now();
+    const receipt = buildManualPurchaseReceipt(name, qty, unitPrice, new Date(now).toISOString(), now);
+    await upsertReceipts([receipt], now);
+    await reloadFromDb();
+  };
+
+  const handleSaveReceiptNotes = async (receiptId: string, notes: string) => {
+    const existing = receipts.find((r) => r.id === receiptId);
+    if (!existing) return;
+    const updated = patchReceiptNotes(existing, notes || undefined, Date.now());
+    await saveReceipt(updated);
+    await reloadFromDb();
+  };
+
+  const handleDeleteReceipt = async (receiptId: string) => {
+    await deleteReceiptById(receiptId);
+    closeOverlay();
+    await reloadFromDb();
+  };
+
+  const handleExportBackup = async (): Promise<string> => {
+    const payload = await exportBackupPayload(Date.now());
+    return JSON.stringify(payload, null, 2);
+  };
+
+  const handleClearAllData = async () => {
+    await clearAllData();
+    setSyncDiagnostics([]);
+    closeOverlay();
+    await reloadFromDb();
+  };
+
+  const headerSyncBadge = classifySyncStatus(syncCheckpoint.status, coordinator.isBusy);
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="app-header-inner">
+          <div className="brand-group">
+            <div className="brand-mark" aria-hidden="true">
+              L
+            </div>
+            <h1 className="brand-title">Receipt Monitor</h1>
+          </div>
+          <div className="header-actions">
+            <button
+              type="button"
+              className={`pill pill-${headerSyncBadge.tone}`}
+              style={{ minHeight: 36 }}
+              onClick={() => setActiveTab('sync')}
+              data-testid="header-sync-pill"
+            >
+              {headerSyncBadge.label}
+            </button>
+            <button
+              type="button"
+              className="header-icon-btn"
+              onClick={handleToggleTheme}
+              aria-label={`Switch to ${theme === 'light' ? 'Pitch OLED dark' : 'Light'} theme`}
+              data-testid="theme-toggle-btn"
+            >
+              {theme === 'light' ? 'OLED' : 'Light'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="app-main">
+        {!bootReady ? (
+          <div className="card">
+            <p className="muted-text">Loading pantry…</p>
+          </div>
+        ) : (
+          <>
+            {activeTab === 'pantry' && (
+              <PantryView
+                forecasts={forecasts}
+                receiptCount={receipts.length}
+                shoppingHorizonDays={horizonDays}
+                onSelectProduct={(productKey) =>
+                  openOverlay({ kind: 'product', productKey })
+                }
+                onLoadSampleData={handleLoadSampleData}
+                onGoToSync={() => setActiveTab('sync')}
+              />
+            )}
+
+            {activeTab === 'shop' && (
+              <ShoppingListView
+                forecasts={forecasts}
+                horizonDays={horizonDays}
+                onHorizonChange={handleHorizonChange}
+                onToggleChecked={(key, checked) =>
+                  handleUpdateProduct(key, { checkedOnShoppingList: checked })
+                }
+                onSelectProduct={(productKey) =>
+                  openOverlay({ kind: 'product', productKey })
+                }
+              />
+            )}
+
+            {activeTab === 'receipts' && (
+              <ReceiptsView
+                receipts={receipts}
+                onSelectReceipt={(receiptId) =>
+                  openOverlay({ kind: 'receipt', receiptId })
+                }
+                onExportBackup={handleExportBackup}
+              />
+            )}
+
+            {activeTab === 'sync' && (
+              <SyncView
+                syncCheckpoint={syncCheckpoint}
+                isSyncBusy={coordinator.isBusy}
+                syncErrorMessage={coordinator.lastErrorMessage}
+                syncDiagnostics={syncDiagnostics}
+                proxyUrl={proxyUrl}
+                syncMode={syncMode}
+                country={country}
+                refreshToken={refreshToken}
+                mlaCookie={mlaCookie}
+                onProxyUrlChange={handleProxyUrlChange}
+                onSyncModeChange={handleSyncModeChange}
+                onCountryChange={handleCountryChange}
+                onRefreshTokenChange={setRefreshToken}
+                onMlaCookieChange={setMlaCookie}
+                onTriggerSync={() => coordinator.triggerSync('user')}
+                onCancelSync={() => coordinator.cancelSync()}
+                onImportRawText={handleImportRawText}
+                onManualQuickLog={handleManualQuickLog}
+                onLoadSampleData={handleLoadSampleData}
+                onClearAllData={handleClearAllData}
+              />
+            )}
+          </>
+        )}
+      </main>
+
+      <nav className="app-tabbar" aria-label="Primary navigation">
+        <div className="app-tabbar-inner">
+          {(
+            [
+              ['pantry', 'Pantry'],
+              ['shop', 'Shop'],
+              ['receipts', 'Receipts'],
+              ['sync', 'Sync'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className="tab-btn"
+              aria-current={activeTab === id ? 'page' : undefined}
+              data-testid={`tab-${id}`}
+              onClick={() => setActiveTab(id)}
+            >
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      {selectedProduct && (
+        <ProductDetailSheet
+          product={selectedProduct}
+          allForecasts={forecasts}
+          aliases={aliases}
+          onClose={closeOverlay}
+          onMarkOutNow={handleMarkOutNow}
+          onRestockToday={handleRestockToday}
+          onSetManualRemaining={handleSetManualRemaining}
+          onTogglePin={(key, pinned) => handleUpdateProduct(key, { pinned })}
+          onToggleIgnore={(key, ignored) => handleUpdateProduct(key, { ignored })}
+          onMergeAlias={handleMergeAlias}
+          onRemoveAlias={handleRemoveAlias}
+        />
+      )}
+
+      {selectedReceipt && (
+        <ReceiptDetailSheet
+          receipt={selectedReceipt}
+          onClose={closeOverlay}
+          onSaveNotes={handleSaveReceiptNotes}
+          onDeleteReceipt={handleDeleteReceipt}
+        />
+      )}
+    </div>
+  );
+}
+
+export default App;

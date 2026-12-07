@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+CHANGED_FILES=()
+SAW_REF=0
+NEED_FULL_PRECHECK=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_sha:-}" ] && continue
+  SAW_REF=1
+
+  # Branch deletion on remote: nothing to verify
+  if [ "$local_sha" = "$ZERO_SHA" ]; then
+    continue
+  fi
+
+  if [ "$remote_sha" = "$ZERO_SHA" ]; then
+    # New remote branch: diff against origin/main if available, else fall back to full precheck
+    if git rev-parse --verify origin/main >/dev/null 2>&1; then
+      while IFS= read -r f; do
+        [ -n "$f" ] && CHANGED_FILES+=("$f")
+      done < <(git diff --name-only origin/main..."$local_sha")
+    else
+      NEED_FULL_PRECHECK=1
+    fi
+  else
+    while IFS= read -r f; do
+      [ -n "$f" ] && CHANGED_FILES+=("$f")
+    done < <(git diff --name-only "$remote_sha" "$local_sha")
+  fi
+done
+
+if [ "$SAW_REF" -eq 0 ] || [ "${#CHANGED_FILES[@]}" -eq 0 ]; then
+  if [ "$SAW_REF" -eq 1 ] && [ "$NEED_FULL_PRECHECK" -eq 0 ]; then
+    echo "No file changes to verify for this push."
+    exit 0
+  fi
+  NEED_FULL_PRECHECK=1
+fi
+
+if [ "$NEED_FULL_PRECHECK" -eq 1 ] || [ "${PRECHECK_FULL:-0}" = "1" ]; then
+  echo ""
+  echo "================================================================="
+  echo "  Pre-push verification (full precheck)"
+  echo "================================================================="
+  echo ""
+  npm run precheck
+  exit 0
+fi
+
+# Streamlined journey-scoped verification via scripts/testImpactMap.mjs:
+#   - Docs-only -> repoInvariants.test.ts (~1s)
+#   - Scoped journey changes -> only affected unit, Tier 1/2 formal, build, E2E (+ perf if affected)
+#   - Cross-cutting core changes -> automatic escalation to full `npm run precheck`
+node scripts/runAffectedTests.mjs \
+  --label "pre-push" \
+  --with-build \
+  --e2e \
+  --perf-if-affected \
+  --files "${CHANGED_FILES[@]}"

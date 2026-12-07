@@ -1,0 +1,15 @@
+node_modules/
+dist/
+playwright-report/
+test-results/
+coverage/
+.env
+.env.*
+!.env.example
+data/
+*.local
+lidl_cookies*.json
+lidl_tokens*.json
+receipts_raw*.json
+gcp-function/dist/
+gcp-function/node_modules/

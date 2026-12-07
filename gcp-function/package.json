@@ -1,0 +1,17 @@
+{
+  "name": "receipt-monitor-gcp-function",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "functions-framework --target=lidlReceiptProxy --source=dist/index.js"
+  },
+  "dependencies": {
+    "@google-cloud/functions-framework": "^3.4.5"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,101 @@
+/**
+ * Synchronous Boot Preferences (`localStorage`).
+ *
+ * Kept intentionally tiny and synchronous so theme tokens (`data-theme`) and
+ * `<meta name="theme-color">` apply BEFORE React's first paint (zero FOUC).
+ * Never stores secrets like raw passwords.
+ */
+
+import type { AppThemeId, LidlSyncMode } from '../types/models';
+
+const KEY_THEME = 'receipt_monitor.theme';
+const KEY_HORIZON = 'receipt_monitor.horizon_days';
+const KEY_PROXY_URL = 'receipt_monitor.proxy_url';
+const KEY_SYNC_MODE = 'receipt_monitor.sync_mode';
+const KEY_COUNTRY = 'receipt_monitor.country';
+
+export const THEME_IDS: readonly AppThemeId[] = ['light', 'pitch-oled'];
+
+export const THEME_META_COLORS: Record<AppThemeId, string> = {
+  light: '#f6f8fa',
+  'pitch-oled': '#000000',
+};
+
+function safeStorageGet(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
+
+export function loadThemePreference(): AppThemeId {
+  const raw = safeStorageGet(KEY_THEME);
+  // Backward-compatible migration if 'dark' is ever stored
+  if (raw === 'dark' || raw === 'pitch-oled') return 'pitch-oled';
+  return 'light';
+}
+
+export function saveThemePreference(theme: AppThemeId): void {
+  safeStorageSet(KEY_THEME, theme);
+  applyThemeToDocument(theme);
+}
+
+export function applyThemeToDocument(theme: AppThemeId = loadThemePreference()): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.setAttribute('data-theme', theme);
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (meta) {
+    meta.content = THEME_META_COLORS[theme];
+  }
+}
+
+export function loadShoppingHorizonDays(): number {
+  const raw = Number(safeStorageGet(KEY_HORIZON));
+  if (Number.isFinite(raw) && raw >= 1 && raw <= 14) {
+    return Math.round(raw);
+  }
+  return 5;
+}
+
+export function saveShoppingHorizonDays(days: number): number {
+  const clamped = Math.max(1, Math.min(14, Math.round(days)));
+  safeStorageSet(KEY_HORIZON, String(clamped));
+  return clamped;
+}
+
+export function loadSavedProxyUrl(): string {
+  return (safeStorageGet(KEY_PROXY_URL) ?? '').trim();
+}
+
+export function saveProxyUrl(url: string): void {
+  safeStorageSet(KEY_PROXY_URL, url.trim());
+}
+
+export function loadSyncMode(): LidlSyncMode {
+  return safeStorageGet(KEY_SYNC_MODE) === 'mla_cookie' ? 'mla_cookie' : 'lidl_plus';
+}
+
+export function saveSyncMode(mode: LidlSyncMode): void {
+  safeStorageSet(KEY_SYNC_MODE, mode);
+}
+
+export function loadCountryCode(): string {
+  const raw = (safeStorageGet(KEY_COUNTRY) ?? 'RO').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(raw) ? raw : 'RO';
+}
+
+export function saveCountryCode(code: string): void {
+  const clean = code.trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(clean)) {
+    safeStorageSet(KEY_COUNTRY, clean);
+  }
+}

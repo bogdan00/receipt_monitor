@@ -1,0 +1,42 @@
+[data-theme='pitch-oled'] {
+  --bg-canvas: #000000;
+  --bg-surface: #0d1117;
+  --bg-surface-alt: #161b22;
+  --bg-elevated: #141a23;
+  --bg-scrim: rgba(0, 0, 0, 0.78);
+
+  --border-subtle: #242c38;
+  --border-strong: #394456;
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #a8b5c8;
+  --text-muted: #7c8aa0;
+  --text-on-accent: #ffffff;
+
+  --accent-primary: #3b82f6;
+  --accent-primary-hover: #2563eb;
+  --accent-highlight: #facc15;
+
+  --tone-danger-bg: #3b1216;
+  --tone-danger-fg: #fca5a5;
+  --tone-danger-border: #7f1d1d;
+
+  --tone-warning-bg: #3b2606;
+  --tone-warning-fg: #fcd34d;
+  --tone-warning-border: #78350f;
+
+  --tone-info-bg: #102544;
+  --tone-info-fg: #93c5fd;
+  --tone-info-border: #1e3a8a;
+
+  --tone-success-bg: #0c2e1c;
+  --tone-success-fg: #86efac;
+  --tone-success-border: #166534;
+
+  --tone-neutral-bg: #1e293b;
+  --tone-neutral-fg: #cbd5e1;
+  --tone-neutral-border: #334155;
+
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-sheet: 0 -8px 36px rgba(0, 0, 0, 0.8);
+}
