@@ -54,7 +54,7 @@ function resolveSlowCpuLaunchOptions() {
 }
 
 const PORT = Number(process.env.E2E_PORT || 4173);
-const BASE_PATH = process.env.E2E_BASE_PATH || '/';
+const BASE_PATH = process.env.VITE_BASE_PATH || process.env.E2E_BASE_PATH || '/receipt_monitor/';
 const BASE_URL = `http://127.0.0.1:${PORT}${BASE_PATH}`;
 const isStrictGate = Boolean(process.env.CI || process.env.PRECHECK);
 
@@ -117,5 +117,9 @@ export default defineConfig<AppTestOptions>({
     url: BASE_URL,
     reuseExistingServer: !isStrictGate,
     timeout: 30_000,
+    env: {
+      ...process.env,
+      VITE_BASE_PATH: BASE_PATH,
+    },
   },
 });

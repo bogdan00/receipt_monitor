@@ -71,6 +71,7 @@ jobs:
       - name: Run parallel CUJ E2E tests (retries=0, network & layout fences)
         run: npm run test:e2e
         env:
+          VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH || '/receipt_monitor/' }}
           E2E_BASE_PATH: ${{ vars.VITE_BASE_PATH || '/receipt_monitor/' }}
 
       - name: Upload Playwright report on failure

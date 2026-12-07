@@ -284,5 +284,11 @@ describe('Repository E2E, CUJ, ADR & systemic guardrail invariants', () => {
     expect(ciYml).toContain('deploy-pages');
     // GitHub Actions rejects `secrets.*` inside job/step `if:` expressions
     expect(ciYml).not.toMatch(/^\s*if:.*\bsecrets\./m);
+
+    // Local-to-CI subpath parity: Vite and Playwright must share the same production subpath
+    const viteCfg = fs.readFileSync(path.join(REPO_ROOT, 'vite.config.ts'), 'utf8');
+    const pwCfg = fs.readFileSync(path.join(REPO_ROOT, 'playwright.config.ts'), 'utf8');
+    expect(viteCfg).toContain("'/receipt_monitor/'");
+    expect(pwCfg).toContain("'/receipt_monitor/'");
   });
 });
