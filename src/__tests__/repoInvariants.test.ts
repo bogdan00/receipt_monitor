@@ -257,6 +257,8 @@ describe('Repository E2E, CUJ, ADR & systemic guardrail invariants', () => {
       memory: string;
       timeoutSeconds: number;
       maxInstances: number;
+      concurrency: number;
+      cpu?: number;
       allowedOrigins: string[];
     };
 
@@ -265,6 +267,10 @@ describe('Repository E2E, CUJ, ADR & systemic guardrail invariants', () => {
     expect(cfg.runtime).toBe('nodejs22');
     expect(cfg.timeoutSeconds).toBeGreaterThanOrEqual(10);
     expect(cfg.maxInstances).toBeGreaterThanOrEqual(1);
+    // Cloud Run Gen 2 rejects concurrency > 1 when cpu < 1
+    if (cfg.concurrency > 1) {
+      expect(cfg.cpu ?? 0).toBeGreaterThanOrEqual(1);
+    }
     expect(cfg.allowedOrigins).toContain('https://bogdan00.github.io');
 
     const indexSrc = fs.readFileSync(

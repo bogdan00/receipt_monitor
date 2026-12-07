@@ -7,7 +7,7 @@
   "timeoutSeconds": 60,
   "maxInstances": 5,
   "minInstances": 0,
-  "concurrency": 20,
+  "concurrency": 1,
   "allowUnauthenticated": true,
   "allowedOrigins": [
     "https://bogdan00.github.io",
