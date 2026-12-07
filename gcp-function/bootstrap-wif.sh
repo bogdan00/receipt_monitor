@@ -33,6 +33,8 @@ gcloud services enable \
   run.googleapis.com \
   cloudbuild.googleapis.com \
   artifactregistry.googleapis.com \
+  cloudresourcemanager.googleapis.com \
+  logging.googleapis.com \
   iam.googleapis.com \
   iamcredentials.googleapis.com
 
