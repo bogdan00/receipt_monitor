@@ -39,4 +39,12 @@
 
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04);
   --shadow-sheet: 0 -8px 36px rgba(0, 0, 0, 0.8);
+
+  --chart-series-1: #60a5fa;
+  --chart-series-2: #34d399;
+  --chart-series-3: #fbbf24;
+  --chart-series-4: #f87171;
+  --chart-series-5: #a78bfa;
+  --chart-series-6: #22d3ee;
 }
+

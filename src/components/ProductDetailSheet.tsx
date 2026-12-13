@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ProductAlias, ProductForecast } from '../types/models';
 import { formatDisplayName } from '../domain/normalization';
 import { classifyDepletionUrgency, isInactiveUrgency } from '../utils/statusClassifier';
+import { PriceHistoryChart } from './PriceHistoryChart';
 
 export interface ProductDetailSheetProps {
   product: ProductForecast;
@@ -143,6 +144,9 @@ export function ProductDetailSheet({
             </span>
           </div>
         )}
+
+        {/* Interactive Unit Price History Graph (multi-line when variants are grouped) */}
+        <PriceHistoryChart history={product.history} unit={product.unit} />
 
         {/* Quick Stock Actions */}
         <div className="two-col-grid">

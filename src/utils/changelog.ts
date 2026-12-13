@@ -12,6 +12,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    id: '2026-12-13-price-history-graphs',
+    date: '2026-12-13',
+    title: 'Interactive Multi-Line Price History Graphs',
+    highlights: [
+      'Tapping any staple now shows an interactive unit price graph (RON/L, RON/kg, or RON/pc) with Min / Avg / Max stats, trend delta badge, and tappable purchase points.',
+      'When multiple variants are grouped or merged (e.g., Ardei Rosu + Ardei Capia), each variant plots as its own color-coded line with an interactive legend so you can compare prices side-by-side.',
+    ],
+  },
+  {
     id: '2026-12-13-smart-similar-item-clustering',
     date: '2026-12-13',
     title: 'Smart Similar-Item Clustering',

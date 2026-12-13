@@ -11,6 +11,10 @@ Let users inspect a staple's purchase history and unit price trend, correct the 
 1. From the Pantry Dashboard, the user taps any tracked staple (e.g., `Lapte 3.5%`) to open its **Product Detail** sheet/view (pushed to browser history so Back closes it cleanly).
 2. The detail view shows:
    - Predicted runout date, days remaining, daily burn rate, average interval, confidence, and purchase history table (date, quantity, unit price, discount).
+   - **Interactive Price History Graph (`RON / unit`):**
+     - Plots normalized unit price (`RON/L`, `RON/kg`, or `RON/pc`) chronologically (`oldest → newest`) with Min / Avg / Max summary stats and trend delta badge.
+     - When multiple similar items are grouped or manually merged (e.g., `Ardei` combining `Ardei Rosu` + `Ardei Capia`, or merged milk brands), renders **multiple distinct color-coded lines** on the shared time & price axes with an interactive variant color legend so users can compare variant prices side-by-side.
+     - Tapping any data point or legend item highlights that purchase and displays its exact date, normalized unit price, discount savings (if any), and variant name.
    - Quick stock actions: **Mark Out Now** (sets remaining stock to `0` and marks urgency `Overdue`), **Bought Today (+1)** (records an immediate restock anchor and recalculates runout forward), and **Pin** / **Ignore from Forecast** toggles.
 3. **Smart Similar-Item Clustering (Automatic, Reversible):**
    - Enabled by default (toggleable under **Settings → Forecast & Appearance → Smart Similar-Item Grouping**).
@@ -25,11 +29,14 @@ Let users inspect a staple's purchase history and unit price trend, correct the 
 - Ignoring a staple removes it from active depletion alerts and the shopping list while keeping it recoverable under "Show ignored".
 - Unmerging a manual alias or tapping **Keep Separate** on an auto-clustered variant restores both staples cleanly without losing original receipt line items.
 - Turning **Smart Similar-Item Grouping** off in Settings immediately separates auto-grouped items while keeping manual `ProductAlias` merges intact.
+- Flat prices (all purchases at the exact same price), single-purchase items, or zero-price manual entries render cleanly without NaN coordinates or broken SVG axes.
 
 ## Acceptance Criteria
-- [ ] Opening Product Detail displays purchase history, unit prices, and consumption cadence.
+- [ ] Opening Product Detail displays purchase history, unit prices, consumption cadence, and an interactive SVG Price History Graph with Min/Avg/Max stats and tappable data points.
+- [ ] Grouped or merged staples render multiple color-coded lines (one per variant) and a color legend on the Price History Graph.
 - [ ] Clicking **Mark Out Now** immediately transitions the staple to `Overdue` / `0` remaining and adds it to the Shopping List; persists across reload.
 - [ ] Similar produce/staple variants (e.g., `Ardei Rosu` and `Ardei Capia`) automatically cluster into one combined forecast (`Ardei`), show a variant count badge, match variant-name search, and can be separated with **Keep Separate** (persisting across reload) or toggled globally in Settings.
 - [ ] Merging two milk products manually combines their purchase counts and updates the forecast live in place and across reload.
 - [ ] Toggling **Ignore** hides the item from active alerts without deleting underlying receipts.
+
 

@@ -132,12 +132,18 @@ export const JOURNEY_IMPACT_RULES = [
   },
   {
     id: 'cuj-03-product-detail',
-    label: 'CUJ-03 Product Detail, Overrides & Alias Merging',
+    label: 'CUJ-03 Product Detail, Overrides, Price Graphs & Alias Merging',
     patterns: [
       'src/components/ProductDetailSheet.tsx',
+      'src/components/PriceHistoryChart.tsx',
+      'src/domain/priceHistory.ts',
+      'src/domain/__tests__/priceHistory.test.ts',
       'e2e/cuj-03-product-detail-and-aliases.spec.ts',
     ],
-    unitTests: ['src/domain/__tests__/forecast.test.ts'],
+    unitTests: [
+      'src/domain/__tests__/forecast.test.ts',
+      'src/domain/__tests__/priceHistory.test.ts',
+    ],
     formalZ3Tests: [],
     e2eSpecs: ['e2e/cuj-03-product-detail-and-aliases.spec.ts'],
     runPerf: false,
