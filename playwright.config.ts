@@ -97,7 +97,7 @@ export default defineConfig<AppTestOptions>({
     },
     {
       name: 'mobile-compact',
-      testMatch: /cuj-(01|04)-.*\.spec\.ts/,
+      testMatch: /cuj-(01|03|04)-.*\.spec\.ts/,
       use: {
         viewport: { width: 360, height: 740 },
         cpuThrottleRate: 1,
