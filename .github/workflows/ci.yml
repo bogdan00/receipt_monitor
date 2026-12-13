@@ -215,6 +215,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Generate deploy version (YYYY.MM.DD-HHMM UTC)
+        id: deploy_version
+        run: |
+          APP_VERSION=$(date -u +"%Y.%m.%d-%H%M")
+          echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Build production PWA wired to deployed GCP proxy URL (with obfuscated access key)
         run: |
           npm run build
@@ -226,6 +232,8 @@ jobs:
             fi
           fi
         env:
+          VITE_APP_VERSION: ${{ steps.deploy_version.outputs.app_version }}
+          VITE_GIT_SHA: ${{ github.sha }}
           VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH || '/receipt_monitor/' }}
           VITE_LIDL_PROXY_URL: ${{ needs.deploy-gcp-function.outputs.proxy_url || vars.VITE_LIDL_PROXY_URL || '' }}
           PROXY_ACCESS_KEY: ${{ secrets.PROXY_ACCESS_KEY }}

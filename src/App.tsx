@@ -724,6 +724,9 @@ export function App() {
                 syncErrorMessage={coordinator.lastErrorMessage}
                 syncDiagnostics={syncDiagnostics}
                 pairingNotice={pairingNotice}
+                theme={theme}
+                horizonDays={horizonDays}
+                inactiveCutoffDays={inactiveCutoffDays}
                 proxyUrl={proxyUrl}
                 proxyAccessKey={proxyAccessKey}
                 hasBundledAccessKey={hasBundledProxyAccessKey()}
@@ -732,6 +735,10 @@ export function App() {
                 refreshToken={refreshToken}
                 rememberSession={rememberSession}
                 mlaCookie={mlaCookie}
+                onToggleTheme={handleToggleTheme}
+                onHorizonChange={handleHorizonChange}
+                onInactiveCutoffChange={handleInactiveCutoffChange}
+                onExportBackup={handleExportBackup}
                 onProxyUrlChange={handleProxyUrlChange}
                 onProxyAccessKeyChange={handleProxyAccessKeyChange}
                 onSyncModeChange={handleSyncModeChange}
@@ -760,7 +767,7 @@ export function App() {
               ['pantry', 'Pantry'],
               ['shop', 'Shop'],
               ['receipts', 'Receipts'],
-              ['sync', 'Sync'],
+              ['sync', 'Settings'],
             ] as const
           ).map(([id, label]) => (
             <button

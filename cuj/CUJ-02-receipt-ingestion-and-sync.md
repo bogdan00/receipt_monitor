@@ -24,11 +24,14 @@ Allow non-technical mobile users (with zero browser DevTools) to connect their L
    - Re-syncing identical receipts reports 0 duplicates added (write-idempotent).
    - If a multi-batch sync persists batch 1 to IndexedDB and fails on batch 2, the coordinator reloads persisted batch-1 receipts in `finally`, surfaces a recoverable error state, and retries from the fresh DB checkpoint without duplicating batch 1.
 5. **Lidl RO MLA Cookie Diagnostic (Advanced):** If syncing via `mla_cookie` mode returns Romanian `type: 0 / NATIVE` summary-only receipts (`htmlPrintedReceipt: null`), the UI stores the receipt summaries AND displays a clear diagnostic notice recommending Lidl Plus mobile sync for itemized depletion forecasting.
-6. **Quick-Log Purchase & Offline Import:** Users can log a manual corner-store purchase (e.g., `"Lapte 3.5% 1L"`, qty `2`) or upload/paste a Lidl JSON/HTML receipt file and immediately see forecasts update in place.
+6. **Forecast & Appearance Settings:** The Settings tab centralizes household preferences (Light / Pitch OLED theme, Shopping Horizon, Max Overdue Limit, and Lidl Country) alongside Sync, Quick-Log Purchase, and Backup & Data (`Save Backup`, `Restore Backup File`, `Load Sample Pantry`, `Clear All Local Data`).
+7. **App Version, Update Now & Changelog:** The **App & Updates** card displays the deployed build version string, a readable **Changelog** ("What's New"), and an **Update Now** button that checks `version.json` (`cache: 'no-store'`) and updates the Service Worker — clearing stale asset caches and reloading when a newer build is live without touching IndexedDB or saved Lidl sessions.
+8. **Quick-Log Purchase & Offline Import:** Users can log a manual corner-store purchase (e.g., `"Lapte 3.5% 1L"`, qty `2`) or upload/paste a Lidl JSON/HTML receipt file and immediately see forecasts update in place.
 
 ## Edge Cases
 - Double-tapping **Sync Receipts** or **Sign In & Sync** is guarded synchronously and coalesces follow-up triggers without overlapping network calls.
 - Opening a `#pair=` URL fragment saves the paired token obfuscated locally and strips the fragment from `window.location.hash` immediately so it does not linger in browser history.
+- Tapping **Update Now** while offline reports an offline notice gracefully without clearing caches or crashing.
 - Runs reliably under `4×` slow-CPU throttling (`mobile-slow-cpu`).
 
 ## Acceptance Criteria
@@ -38,3 +41,4 @@ Allow non-technical mobile users (with zero browser DevTools) to connect their L
 - [ ] Syncing through a mocked GCP proxy URL sends `X-Proxy-Access-Key` when configured, displays a live progress bar advancing across batches while syncing, surfaces `401` rejections cleanly, handles phase-2 failures with live phase-1 persistence, and re-syncs with 0 duplicates.
 - [ ] MLA `NATIVE`-only response displays the Romanian web-portal diagnostic message cleanly.
 - [ ] Pasting Lidl JSON and submitting manual quick-log both update pantry forecasts immediately and survive reload.
+- [ ] Settings tab displays Forecast & Appearance controls, the current app version string, an expandable Changelog, and a working **Update Now** button.

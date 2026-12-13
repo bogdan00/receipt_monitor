@@ -1,0 +1,59 @@
+/**
+ * User-facing release changelog displayed inside Settings -> App & Updates.
+ * Keep entries concise, plain-English, and ordered newest-first.
+ */
+
+export interface ChangelogEntry {
+  readonly id: string;
+  readonly date: string;
+  readonly title: string;
+  readonly highlights: readonly string[];
+}
+
+export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    id: '2026-12-13-settings-updates',
+    date: '2026-12-13',
+    title: 'Reorganized Settings, App Updates & Changelog',
+    highlights: [
+      'Grouped Forecast & Appearance settings (Theme, Shopping Horizon, Max Overdue Limit, Country) into one clean Settings screen alongside Sync, Quick-Log, and Backup.',
+      'Added live build version string, What’s New changelog, and a 1-tap Update Now button that checks for new deploys and refreshes cached PWA assets without touching your receipts.',
+    ],
+  },
+  {
+    id: '2026-12-13-overdue-sort-and-cap',
+    date: '2026-12-13',
+    title: 'Smarter Overdue Sorting & Configurable 90-Day Cap',
+    highlights: [
+      'Sorted overdue staples by overdue days ascending (1d, 2d, 3d…) so freshly depleted essentials appear first instead of stale items.',
+      'Added a configurable Max Overdue Limit (default 90 days) that moves older/seasonal items into a quiet Inactive filter; pin any staple to keep it active.',
+    ],
+  },
+  {
+    id: '2026-12-13-sync-progress',
+    date: '2026-12-13',
+    title: 'Live Multi-Batch Sync Progress Bars',
+    highlights: [
+      'Added a live progress bar with batch count, synced receipt count, and percentage inside Sync, plus a slim top bar under the header so you can browse while syncing.',
+    ],
+  },
+  {
+    id: '2026-12-13-lidl-ro-v3-speed',
+    date: '2026-12-13',
+    title: 'Faster Lidl Romania Sync & SGR Voucher Filtering',
+    highlights: [
+      'Switched Lidl Plus receipt details to fetch v3 directly (eliminating failed v2 requests and speeding up full syncs by ~40%).',
+      'Filtered out negative-amount SGR bottle-return vouchers and refund lines so they do not appear as pantry items.',
+      'Added exponential backoff, jitter, and circuit-breaker resilience on transient Lidl upstream errors.',
+    ],
+  },
+  {
+    id: '2026-12-12-mobile-pairing-oled',
+    date: '2026-12-12',
+    title: 'Mobile-First Pairing & Pitch OLED Theme',
+    highlights: [
+      'Added 1-tap #pair= household device pairing and remembered on-device sessions with automatic token rotation.',
+      'Added true-black Pitch OLED dark theme with zero flash on reload and offline-first IndexedDB storage.',
+    ],
+  },
+];

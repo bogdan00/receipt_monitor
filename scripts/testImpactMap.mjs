@@ -100,6 +100,9 @@ export const JOURNEY_IMPACT_RULES = [
       'src/views/SyncView.tsx',
       'src/api/**',
       'src/sync/**',
+      'src/utils/changelog.ts',
+      'src/utils/appUpdate.ts',
+      'src/utils/__tests__/appUpdate.test.ts',
       'src/utils/keyObfuscation.ts',
       'src/utils/__tests__/keyObfuscation.test.ts',
       'src/utils/pairingLink.ts',
@@ -114,6 +117,7 @@ export const JOURNEY_IMPACT_RULES = [
     unitTests: [
       'src/domain/__tests__/receiptParser.test.ts',
       'src/sync/__tests__/syncProgress.test.ts',
+      'src/utils/__tests__/appUpdate.test.ts',
       'src/utils/__tests__/keyObfuscation.test.ts',
       'src/utils/__tests__/pairingLink.test.ts',
       'src/formal/__tests__/syncCoordinator.modelCheck.test.tsx',

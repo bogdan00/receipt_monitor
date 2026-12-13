@@ -452,5 +452,34 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     // Reload and verify persistence
     await page.reload();
     await expect(page.getByTestId('product-card-ean:20099901')).toBeVisible();
+
+    // Verify reorganized Settings screen: Forecast & Appearance, Version String, Changelog & Update Now
+    await page.getByTestId('tab-sync').click();
+    await expect(page.getByTestId('settings-preferences-card')).toBeVisible();
+    await page.getByTestId('settings-horizon-select').selectOption('10');
+    await page.getByTestId('settings-cutoff-select').selectOption('60');
+    await page.getByTestId('settings-theme-oled-btn').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'pitch-oled');
+
+    // Confirm Preferences stay in sync with Shop tab live
+    await page.getByTestId('tab-shop').click();
+    await expect(page.getByTestId('horizon-select')).toHaveValue('10');
+    await expect(page.getByTestId('inactive-cutoff-select')).toHaveValue('60');
+
+    // Return to Settings -> verify App Version, Changelog expansion, and Update Now against real dist/version.json
+    await page.getByTestId('tab-sync').click();
+    const versionEl = page.getByTestId('app-version-string');
+    await versionEl.scrollIntoViewIfNeeded();
+    await expect(versionEl).toBeVisible();
+    await expect(versionEl).toContainText(/^v\d{4}\./);
+
+    await page.getByTestId('changelog-toggle').click();
+    await expect(page.getByTestId('changelog-list')).toBeVisible();
+    await expect(page.getByTestId('changelog-list')).toBeInViewport();
+    await expect(page.getByTestId('changelog-list')).toContainText(/Update Now/i);
+
+    await page.getByTestId('update-now-btn').click();
+    await expect(page.getByTestId('update-status-feedback')).toContainText(/already on the latest version/i);
+    await expect(page.getByTestId('force-refresh-btn')).toBeVisible();
   });
 });

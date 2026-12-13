@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { LidlSyncMode, SyncCheckpoint } from '../types/models';
+import type { AppThemeId, LidlSyncMode, SyncCheckpoint } from '../types/models';
 import {
   exchangePkceCodeWithProxy,
   generateLidlPlusPkceSession,
@@ -9,10 +9,33 @@ import {
 import { classifySyncStatus } from '../utils/statusClassifier';
 import { buildPairingUrl } from '../utils/pairingLink';
 import {
+  checkAndApplyAppUpdate,
+  getCurrentAppVersion,
+  type AppUpdateResult,
+  type AppUpdateStatus,
+} from '../utils/appUpdate';
+import { CHANGELOG_ENTRIES } from '../utils/changelog';
+import {
   createInitialSyncProgress,
   formatSyncProgressSummary,
   type SyncProgressState,
 } from '../sync/syncProgress';
+
+const SETTINGS_OVERDUE_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 30, label: 'Max 30 days overdue' },
+  { value: 60, label: 'Max 60 days overdue' },
+  { value: 90, label: 'Max 90 days overdue (Default)' },
+  { value: 180, label: 'Max 180 days overdue' },
+  { value: 365, label: 'Max 365 days overdue' },
+  { value: 0, label: 'No limit (show all overdue)' },
+];
+
+function getUpdateBannerClass(status: AppUpdateStatus): string {
+  if (status === 'updating') return 'banner banner-info';
+  if (status === 'up_to_date') return 'banner banner-success';
+  if (status === 'offline') return 'banner banner-warning';
+  return 'banner banner-danger';
+}
 
 export interface SyncViewProps {
   syncCheckpoint: SyncCheckpoint;
@@ -21,6 +44,9 @@ export interface SyncViewProps {
   syncErrorMessage: string | null;
   syncDiagnostics: string[];
   pairingNotice: string | null;
+  theme: AppThemeId;
+  horizonDays: number;
+  inactiveCutoffDays: number;
   proxyUrl: string;
   proxyAccessKey: string;
   hasBundledAccessKey: boolean;
@@ -29,6 +55,10 @@ export interface SyncViewProps {
   refreshToken: string;
   rememberSession: boolean;
   mlaCookie: string;
+  onToggleTheme: () => void;
+  onHorizonChange: (days: number) => void;
+  onInactiveCutoffChange: (days: number) => void;
+  onExportBackup: () => Promise<string>;
   onProxyUrlChange: (url: string) => void;
   onProxyAccessKeyChange: (key: string) => void;
   onSyncModeChange: (mode: LidlSyncMode) => void;
@@ -65,6 +95,9 @@ export function SyncView({
   syncErrorMessage,
   syncDiagnostics,
   pairingNotice,
+  theme,
+  horizonDays,
+  inactiveCutoffDays,
   proxyUrl,
   proxyAccessKey,
   hasBundledAccessKey,
@@ -73,6 +106,10 @@ export function SyncView({
   refreshToken,
   rememberSession,
   mlaCookie,
+  onToggleTheme,
+  onHorizonChange,
+  onInactiveCutoffChange,
+  onExportBackup,
   onProxyUrlChange,
   onProxyAccessKeyChange,
   onSyncModeChange,
@@ -104,6 +141,12 @@ export function SyncView({
   // Collapsed Advanced / Developer settings drawer
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
+  // App Updates & Changelog state
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<AppUpdateResult | null>(null);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
+
   // Advanced manual PKCE state
   const [pkceAuthUrl, setPkceAuthUrl] = useState<string | null>(null);
   const [pkceVerifier, setPkceVerifier] = useState<string>('');
@@ -123,6 +166,7 @@ export function SyncView({
   const [manualFeedback, setManualFeedback] = useState<string | null>(null);
 
   // Synchronous double-tap guards
+  const appVersionInfo = getCurrentAppVersion();
   const authInFlightRef = useRef(false);
   const importInFlightRef = useRef(false);
   const manualInFlightRef = useRef(false);
@@ -344,6 +388,30 @@ export function SyncView({
     } finally {
       manualInFlightRef.current = false;
     }
+  };
+
+  const handleUpdateNow = async (forceReload = false) => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    setUpdateResult(null);
+    try {
+      const res = await checkAndApplyAppUpdate({ forceReload });
+      setUpdateResult(res);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleSaveBackup = async () => {
+    const json = await onExportBackup();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `receipt-monitor-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBackupFeedback(`Backup saved (${Math.round(json.length / 1024)} KB).`);
   };
 
   const renderConnectionBody = () => {
@@ -578,7 +646,8 @@ export function SyncView({
 
   return (
     <div className="card-stack" data-testid="sync-view">
-      {/* Section 1: Non-Technical Lidl Plus Sign-In & Sync */}
+      {/* Group 1: Account & Lidl Plus Sync */}
+      <div className="settings-group-label">Account &amp; Sync</div>
       <section className="card card-stack">
         <div className="row-between">
           <h2 className="section-title">Lidl Plus Sync</h2>
@@ -687,7 +756,96 @@ export function SyncView({
         )}
       </section>
 
-      {/* Section 2: Manual Quick-Log Purchase */}
+      {/* Group 2: Forecast & Appearance Preferences */}
+      <div className="settings-group-label">Preferences</div>
+      <section className="card card-stack" data-testid="settings-preferences-card">
+        <h2 className="section-title">Forecast &amp; Appearance</h2>
+
+        <div className="field-group">
+          <span className="field-label">Theme</span>
+          <div className="two-col-grid">
+            <button
+              type="button"
+              className={theme === 'light' ? 'btn-primary' : 'btn-subtle'}
+              aria-pressed={theme === 'light'}
+              onClick={() => {
+                if (theme !== 'light') onToggleTheme();
+              }}
+              data-testid="settings-theme-light-btn"
+            >
+              Light
+            </button>
+            <button
+              type="button"
+              className={theme === 'pitch-oled' ? 'btn-primary' : 'btn-subtle'}
+              aria-pressed={theme === 'pitch-oled'}
+              onClick={() => {
+                if (theme !== 'pitch-oled') onToggleTheme();
+              }}
+              data-testid="settings-theme-oled-btn"
+            >
+              Pitch OLED
+            </button>
+          </div>
+        </div>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="settings-horizon-select">
+            Shopping Horizon (days ahead)
+          </label>
+          <select
+            id="settings-horizon-select"
+            value={horizonDays}
+            onChange={(e) => onHorizonChange(Number(e.target.value))}
+            data-testid="settings-horizon-select"
+          >
+            {[1, 2, 3, 5, 7, 10, 14].map((d) => (
+              <option key={d} value={d}>
+                Next {d} {d === 1 ? 'day' : 'days'}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="settings-cutoff-select">
+            Max Overdue Limit (Hide Older as Inactive)
+          </label>
+          <select
+            id="settings-cutoff-select"
+            value={inactiveCutoffDays}
+            onChange={(e) => onInactiveCutoffChange(Number(e.target.value))}
+            data-testid="settings-cutoff-select"
+          >
+            {SETTINGS_OVERDUE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="settings-country-select">
+            Lidl Store Country
+          </label>
+          <select
+            id="settings-country-select"
+            value={country}
+            onChange={(e) => onCountryChange(e.target.value)}
+            data-testid="settings-country-select"
+          >
+            <option value="RO">Romania (RO)</option>
+            <option value="DE">Germany (DE)</option>
+            <option value="GB">UK (GB)</option>
+            <option value="PL">Poland (PL)</option>
+            <option value="NL">Netherlands (NL)</option>
+          </select>
+        </div>
+      </section>
+
+      {/* Group 3: Quick-Log & Data */}
+      <div className="settings-group-label">Data &amp; Manual Entry</div>
       <section className="card card-stack">
         <h2 className="section-title">Quick-Log Purchase</h2>
         <p className="muted-text">
@@ -753,27 +911,56 @@ export function SyncView({
         </form>
       </section>
 
-      {/* Section 3: Backup, Restore & Demo */}
       <section className="card card-stack">
         <h2 className="section-title">Backup &amp; Sample Data</h2>
         <p className="muted-text">
-          Restore a saved Receipt Monitor backup file, explore with sample staples, or reset this
-          device.
+          Export or restore your local Receipt Monitor backup file, explore with sample staples, or
+          reset this device.
         </p>
-        <label className="btn-subtle" style={{ textAlign: 'center', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, padding: '8px 14px', borderRadius: 8, border: '1px solid var(--border-subtle)', fontWeight: 600, fontSize: 14 }}>
-          <span>Restore Backup File</span>
-          <input
-            type="file"
-            accept=".json,.html,.txt"
-            aria-label="Restore backup or receipt file"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              void handleFileUpload(e.target.files?.[0]);
-              e.target.value = '';
+        <div className="two-col-grid">
+          <button
+            type="button"
+            className="btn-subtle"
+            onClick={() => void handleSaveBackup()}
+            data-testid="settings-export-backup-btn"
+          >
+            Save Backup
+          </button>
+          <label
+            className="btn-subtle"
+            style={{
+              textAlign: 'center',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: 44,
+              padding: '8px 14px',
+              borderRadius: 8,
+              border: '1px solid var(--border-subtle)',
+              fontWeight: 600,
+              fontSize: 14,
             }}
-            data-testid="import-file-input"
-          />
-        </label>
+          >
+            <span>Restore Backup</span>
+            <input
+              type="file"
+              accept=".json,.html,.txt"
+              aria-label="Restore backup or receipt file"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                void handleFileUpload(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+              data-testid="import-file-input"
+            />
+          </label>
+        </div>
+        {backupFeedback && (
+          <div className="banner banner-success" data-testid="settings-backup-feedback">
+            {backupFeedback}
+          </div>
+        )}
         {importFeedback && (
           <div className="banner banner-success" data-testid="import-feedback">
             {importFeedback}
@@ -806,7 +993,80 @@ export function SyncView({
         </div>
       </section>
 
-      {/* Section 4: Collapsed Advanced & Developer Settings */}
+      {/* Group 4: App Version, Update Now & Changelog */}
+      <div className="settings-group-label">App &amp; Updates</div>
+      <section className="card card-stack" data-testid="app-updates-card">
+        <div className="version-row">
+          <div>
+            <h2 className="section-title">Receipt Monitor</h2>
+            <p className="muted-text">Offline-first PWA • local data stays untouched on updates</p>
+          </div>
+          <span className="version-badge" data-testid="app-version-string">
+            {appVersionInfo.displayLabel}
+          </span>
+        </div>
+
+        <div className="two-col-grid">
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={checkingUpdate}
+            onClick={() => void handleUpdateNow(false)}
+            data-testid="update-now-btn"
+          >
+            {checkingUpdate ? 'Checking…' : 'Update Now'}
+          </button>
+          <button
+            type="button"
+            className="btn-subtle"
+            aria-expanded={changelogOpen}
+            onClick={() => setChangelogOpen((prev) => !prev)}
+            data-testid="changelog-toggle"
+          >
+            {changelogOpen ? 'Hide Changelog ▲' : `Changelog (${CHANGELOG_ENTRIES.length}) ▼`}
+          </button>
+        </div>
+
+        {updateResult && (
+          <div
+            className={getUpdateBannerClass(updateResult.status)}
+            data-testid="update-status-feedback"
+          >
+            <span>{updateResult.message}</span>
+            {updateResult.status === 'up_to_date' && (
+              <button
+                type="button"
+                className="btn-subtle"
+                onClick={() => void handleUpdateNow(true)}
+                data-testid="force-refresh-btn"
+              >
+                Force Reload App Cache
+              </button>
+            )}
+          </div>
+        )}
+
+        {changelogOpen && (
+          <div className="changelog-list" data-testid="changelog-list">
+            {CHANGELOG_ENTRIES.map((entry) => (
+              <article key={entry.id} className="changelog-entry">
+                <div className="changelog-entry-header">
+                  <span className="changelog-entry-title">{entry.title}</span>
+                  <span className="changelog-entry-date">{entry.date}</span>
+                </div>
+                <ul className="changelog-bullets">
+                  {entry.highlights.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Group 5: Collapsed Advanced & Developer Settings */}
+      <div className="settings-group-label">Developer</div>
       <section
         ref={advancedSectionRef}
         className="card"
