@@ -91,9 +91,8 @@ export function PantryView({
       <section className="card card-stack" data-testid="empty-pantry-state">
         <h2 className="section-title">Predict when you&apos;ll run out of milk</h2>
         <p className="muted-text">
-          Sync your Lidl Romania digital receipts through your stateless GCP proxy, paste Lidl JSON
-          receipts offline, or load a synthetic Romanian Lidl pantry to explore depletion forecasts
-          immediately.
+          Connect your Lidl Plus account, log a quick purchase, or try a sample pantry to see when
+          your household will run out of everyday staples.
         </p>
         <div className="two-col-grid">
           <button
@@ -111,7 +110,7 @@ export function PantryView({
             data-testid="empty-go-sync-btn"
             onClick={onGoToSync}
           >
-            Sync / Import Lidl
+            Connect Lidl Plus
           </button>
         </div>
       </section>
@@ -143,10 +142,10 @@ export function PantryView({
 
       {activeForecasts.length === 0 && receiptCount > 0 && (
         <div className="banner banner-warning" data-testid="no-line-items-banner">
-          <strong>Receipts found, but no itemized product lines yet.</strong>
+          <strong>Receipts found, but no individual items yet.</strong>
           <span>
-            Lidl RO web summaries (<code>isHtml=false / NATIVE</code>) omit product lines. Use Lidl
-            Plus mobile sync or import JSON receipts with <code>itemsLine</code>.
+            Lidl web summaries only show totals without product lines. Sign in with Lidl Plus in the
+            Sync tab to import full itemized receipts.
           </span>
         </div>
       )}

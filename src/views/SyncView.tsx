@@ -274,13 +274,13 @@ export function SyncView({
     }
   };
 
-  const handleImportSubmit = async () => {
-    if (importInFlightRef.current) return;
+  const runImportText = async (raw: string) => {
+    if (importInFlightRef.current || !raw.trim()) return;
     importInFlightRef.current = true;
     setImportFeedback(null);
     setImportWarnings([]);
     try {
-      const res = await onImportRawText(importText);
+      const res = await onImportRawText(raw);
       setImportWarnings(res.warnings);
       if (res.addedCount > 0 || res.upgradedCount > 0) {
         setImportFeedback(
@@ -293,17 +293,21 @@ export function SyncView({
       } else if (res.skippedCount > 0) {
         setImportFeedback(`All ${res.skippedCount} receipt(s) were already stored (0 duplicates added).`);
       } else if (res.warnings.length === 0) {
-        setImportFeedback('No receipts found in the pasted input.');
+        setImportFeedback('No receipts found in the selected input.');
       }
     } finally {
       importInFlightRef.current = false;
     }
   };
 
+  const handleImportSubmit = async () => {
+    await runImportText(importText);
+  };
+
   const handleFileUpload = async (file: File | undefined) => {
     if (!file) return;
     const text = await file.text();
-    setImportText(text);
+    await runImportText(text);
   };
 
   const handleQuickLogSubmit = async (e: React.FormEvent) => {
@@ -673,36 +677,27 @@ export function SyncView({
         </form>
       </section>
 
-      {/* Section 3: Import Backup / Receipt File */}
+      {/* Section 3: Backup, Restore & Demo */}
       <section className="card card-stack">
-        <h2 className="section-title">Import Receipt or Backup File</h2>
+        <h2 className="section-title">Backup &amp; Sample Data</h2>
         <p className="muted-text">
-          Upload a Receipt Monitor backup, exported Lidl receipt JSON, or HTML receipt file.
+          Restore a saved Receipt Monitor backup file, explore with sample staples, or reset this
+          device.
         </p>
-        <input
-          type="file"
-          accept=".json,.html,.txt"
-          aria-label="Upload receipt JSON or HTML file"
-          onChange={(e) => void handleFileUpload(e.target.files?.[0])}
-          data-testid="import-file-input"
-        />
-        <textarea
-          rows={3}
-          aria-label="Paste receipt JSON or HTML"
-          placeholder="Or paste exported receipt JSON / HTML here…"
-          value={importText}
-          onChange={(e) => setImportText(e.target.value)}
-          data-testid="import-json-textarea"
-        />
-        <button
-          type="button"
-          className="btn-primary"
-          disabled={!importText.trim()}
-          onClick={() => void handleImportSubmit()}
-          data-testid="import-json-btn"
-        >
-          Import Receipts
-        </button>
+        <label className="btn-subtle" style={{ textAlign: 'center', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, padding: '8px 14px', borderRadius: 8, border: '1px solid var(--border-subtle)', fontWeight: 600, fontSize: 14 }}>
+          <span>Restore Backup File</span>
+          <input
+            type="file"
+            accept=".json,.html,.txt"
+            aria-label="Restore backup or receipt file"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              void handleFileUpload(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+            data-testid="import-file-input"
+          />
+        </label>
         {importFeedback && (
           <div className="banner banner-success" data-testid="import-feedback">
             {importFeedback}
@@ -715,11 +710,6 @@ export function SyncView({
             ))}
           </div>
         )}
-      </section>
-
-      {/* Section 4: Demo & Local Storage */}
-      <section className="card card-stack">
-        <h2 className="section-title">Demo &amp; Local Storage</h2>
         <div className="two-col-grid">
           <button
             type="button"
@@ -740,7 +730,7 @@ export function SyncView({
         </div>
       </section>
 
-      {/* Section 5: Collapsed Advanced & Developer Settings */}
+      {/* Section 4: Collapsed Advanced & Developer Settings */}
       <details
         className="card"
         open={advancedOpen}
@@ -757,8 +747,8 @@ export function SyncView({
 
         <div className="card-stack" style={{ marginTop: 12 }}>
           <p className="muted-text">
-            Optional settings for custom Cloud Function URLs, manual OAuth PKCE sign-in from a
-            desktop browser, or Lidl RO web cookies.
+            Optional settings for custom Cloud Function URLs, proxy access key overrides, manual
+            OAuth PKCE sign-in, Lidl RO web cookies, or pasting raw receipt JSON/HTML.
           </p>
 
           <div className="field-group">
@@ -893,6 +883,30 @@ export function SyncView({
               />
             </div>
           )}
+
+          <div className="field-group">
+            <label className="field-label" htmlFor="import-json-textarea">
+              Paste Raw Receipt JSON / HTML
+            </label>
+            <textarea
+              id="import-json-textarea"
+              rows={3}
+              aria-label="Paste receipt JSON or HTML"
+              placeholder='[{"id":"...","itemsLine":[{"name":"PILOS LAPTE 3.5% 1L","quantity":2,"currentUnitPrice":6.69}]}]'
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              data-testid="import-json-textarea"
+            />
+            <button
+              type="button"
+              className="btn-subtle"
+              disabled={!importText.trim()}
+              onClick={() => void handleImportSubmit()}
+              data-testid="import-json-btn"
+            >
+              Import Pasted JSON / HTML
+            </button>
+          </div>
         </div>
       </details>
     </div>

@@ -374,6 +374,9 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
       },
     ]);
 
+    // Raw JSON paste stays hidden inside collapsed Advanced settings for normal mobile users
+    await expect(page.getByTestId('import-json-textarea')).toBeHidden();
+    await page.getByTestId('advanced-sync-toggle').click();
     await page.getByTestId('import-json-textarea').fill(jsonPayload);
     await page.getByTestId('import-json-btn').click();
     await expect(page.getByTestId('import-feedback')).toContainText(/Imported 1 new/i);

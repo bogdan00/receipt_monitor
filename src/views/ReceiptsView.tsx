@@ -58,7 +58,7 @@ export function ReceiptsView({
             data-testid="export-backup-btn"
             onClick={() => void handleExport()}
           >
-            Export JSON
+            Save Backup
           </button>
         </div>
         {exportStatus && (
