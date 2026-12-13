@@ -17,6 +17,7 @@ const KEY_THEME = 'receipt_monitor.theme';
 const KEY_HORIZON = 'receipt_monitor.horizon_days';
 const KEY_INACTIVE_CUTOFF = 'receipt_monitor.inactive_cutoff_days';
 const KEY_MAX_CADENCE = 'receipt_monitor.max_cadence_days';
+const KEY_SMART_CLUSTERING = 'receipt_monitor.smart_clustering';
 const KEY_PROXY_URL = 'receipt_monitor.proxy_url';
 const KEY_PROXY_ACCESS_KEY = 'receipt_monitor.proxy_key_obf';
 const KEY_LIDL_SESSION = 'receipt_monitor.lidl_session_obf';
@@ -126,6 +127,16 @@ export function saveMaxCadenceDays(days: number): number {
   const clamped = clampMaxCadencePreference(days);
   safeStorageSet(KEY_MAX_CADENCE, String(clamped));
   return clamped;
+}
+
+export function loadSmartClusteringEnabled(): boolean {
+  const raw = safeStorageGet(KEY_SMART_CLUSTERING);
+  return raw !== 'false';
+}
+
+export function saveSmartClusteringEnabled(enabled: boolean): boolean {
+  safeStorageSet(KEY_SMART_CLUSTERING, enabled ? 'true' : 'false');
+  return enabled;
 }
 
 export function loadSavedProxyUrl(): string {

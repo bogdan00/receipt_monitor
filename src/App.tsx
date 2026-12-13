@@ -34,6 +34,7 @@ import {
   loadSavedProxyUrl,
   loadSavedRefreshToken,
   loadShoppingHorizonDays,
+  loadSmartClusteringEnabled,
   loadSyncMode,
   loadThemePreference,
   saveCountryCode,
@@ -44,6 +45,7 @@ import {
   saveRefreshToken,
   saveRememberSessionPref,
   saveShoppingHorizonDays,
+  saveSmartClusteringEnabled,
   saveSyncMode,
   saveThemePreference,
 } from './storage/prefs';
@@ -97,6 +99,9 @@ export function App() {
     loadInactiveCutoffDays(),
   );
   const [maxCadenceDays, setMaxCadenceDays] = useState<number>(() => loadMaxCadenceDays());
+  const [smartClusteringEnabled, setSmartClusteringEnabled] = useState<boolean>(() =>
+    loadSmartClusteringEnabled(),
+  );
   const [proxyUrl, setProxyUrl] = useState<string>(() => resolveProxyBaseUrl(loadSavedProxyUrl()));
   const [proxyAccessKey, setProxyAccessKey] = useState<string>(() => loadSavedProxyAccessKey());
   const [syncMode, setSyncMode] = useState<LidlSyncMode>(() => loadSyncMode());
@@ -363,8 +368,17 @@ export function App() {
         horizonDays,
         inactiveCutoffDays,
         maxCadenceDays,
+        enableSmartClustering: smartClusteringEnabled,
       }),
-    [receipts, products, aliases, horizonDays, inactiveCutoffDays, maxCadenceDays],
+    [
+      receipts,
+      products,
+      aliases,
+      horizonDays,
+      inactiveCutoffDays,
+      maxCadenceDays,
+      smartClusteringEnabled,
+    ],
   );
 
   const selectedProduct: ProductForecast | undefined =
@@ -396,6 +410,11 @@ export function App() {
   const handleMaxCadenceChange = (days: number) => {
     const saved = saveMaxCadenceDays(days);
     setMaxCadenceDays(saved);
+  };
+
+  const handleSmartClusteringChange = (enabled: boolean) => {
+    const saved = saveSmartClusteringEnabled(enabled);
+    setSmartClusteringEnabled(saved);
   };
 
   const handleProxyUrlChange = (url: string) => {
@@ -464,24 +483,28 @@ export function App() {
     setPairingNotice(null);
   };
 
-  const getOrCreateProduct = (productKey: string, now: number): TrackedProduct => {
+  const getOrCreateProduct = (
+    productKey: string,
+    now: number,
+    fallbackDisplayName?: string,
+    fallbackCategory?: string,
+  ): TrackedProduct => {
     const existing = products.find((p) => p.productKey === productKey);
     if (existing) return existing;
     const f = forecasts.find((item) => item.productKey === productKey);
-    return createDefaultTrackedProduct(
-      productKey,
-      f?.displayName ?? productKey,
-      f?.category ?? 'Pantry',
-      now,
-    );
+    const displayName = fallbackDisplayName || f?.displayName || productKey;
+    const category = fallbackCategory || f?.category || 'Pantry';
+    return createDefaultTrackedProduct(productKey, displayName, category, now);
   };
 
   const handleUpdateProduct = async (
     productKey: string,
     patch: Partial<Omit<TrackedProduct, 'productKey'>>,
+    fallbackDisplayName?: string,
+    fallbackCategory?: string,
   ) => {
     const now = Date.now();
-    const base = getOrCreateProduct(productKey, now);
+    const base = getOrCreateProduct(productKey, now, fallbackDisplayName, fallbackCategory);
     const updated = patchTrackedProduct(base, patch, now);
     setProducts((prev) => {
       const idx = prev.findIndex((p) => p.productKey === productKey);
@@ -492,6 +515,23 @@ export function App() {
     });
     await saveTrackedProduct(updated);
     await reloadFromDb();
+  };
+
+  const handleSetExcludeFromClustering = async (
+    productKey: string,
+    exclude: boolean,
+    fallbackDisplayName: string,
+    fallbackCategory: string,
+  ) => {
+    await handleUpdateProduct(
+      productKey,
+      { excludeFromClustering: exclude },
+      fallbackDisplayName,
+      fallbackCategory,
+    );
+    if (!exclude && overlay.kind === 'product' && overlay.productKey === productKey) {
+      closeOverlay();
+    }
   };
 
   const handleMarkOutNow = async (productKey: string) => {
@@ -740,6 +780,7 @@ export function App() {
                 horizonDays={horizonDays}
                 inactiveCutoffDays={inactiveCutoffDays}
                 maxCadenceDays={maxCadenceDays}
+                smartClusteringEnabled={smartClusteringEnabled}
                 proxyUrl={proxyUrl}
                 proxyAccessKey={proxyAccessKey}
                 hasBundledAccessKey={hasBundledProxyAccessKey()}
@@ -752,6 +793,7 @@ export function App() {
                 onHorizonChange={handleHorizonChange}
                 onInactiveCutoffChange={handleInactiveCutoffChange}
                 onMaxCadenceChange={handleMaxCadenceChange}
+                onSmartClusteringChange={handleSmartClusteringChange}
                 onExportBackup={handleExportBackup}
                 onProxyUrlChange={handleProxyUrlChange}
                 onProxyAccessKeyChange={handleProxyAccessKeyChange}
@@ -809,6 +851,7 @@ export function App() {
           onSetManualRemaining={handleSetManualRemaining}
           onTogglePin={(key, pinned) => handleUpdateProduct(key, { pinned })}
           onToggleIgnore={(key, ignored) => handleUpdateProduct(key, { ignored })}
+          onSetExcludeFromClustering={handleSetExcludeFromClustering}
           onMergeAlias={handleMergeAlias}
           onRemoveAlias={handleRemoveAlias}
         />

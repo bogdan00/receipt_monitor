@@ -142,25 +142,32 @@ export function inferCategory(displayName: string): string {
   if (/\b(lapte|milk|iaurt|yogurt|unt|butter|branza|cascaval|smantana|kefir|sana|telemea|mozzarella)\b/.test(n)) {
     return 'Dairy';
   }
-  if (/\b(oua|egg|eggs)\b/.test(n)) {
+  if (/\b(oua|egg|eggs)\b/.test(n) && !/\b(ciocolata|kinder|surpriza|vopsea)\b/.test(n)) {
     return 'Eggs';
   }
-  if (/\b(paine|bread|chifle|bagheta|franzela|toast|covrig|croissant|lipie)\b/.test(n)) {
+  if (/\b(paine|bread|chifle|bagheta|franzela|toast|covrig|croissant|lipie|placinta|tarta|cozonac)\b/.test(n)) {
     return 'Bakery';
   }
   if (/\b(cafea|coffee|ceai|tea|cacao|espresso)\b/.test(n)) {
     return 'Coffee & Tea';
   }
-  if (/\b(banane|mere|rosii|castraveti|cartofi|ceapa|morcovi|salata|avocado|lamai|portocale|ardei|usturoi)\b/.test(n)) {
-    return 'Produce';
-  }
-  if (/\b(apa|water|suc|juice|bere|vin)\b/.test(n)) {
+  if (/\b(apa|water|suc|juice|bere|vin|limonada|nectar)\b/.test(n)) {
     return 'Beverages';
+  }
+  if (
+    /\b(banane|banana|mere|mar|rosii|rosie|tomate|castraveti|castravete|cartofi|cartof|ceapa|morcovi|morcov|salata|avocado|lamai|lamaie|portocale|portocala|mandarine|mandarina|clementine|clementina|ardei|usturoi|struguri|strugure|pere|para|varza|dovlecei|dovlecel|vinete|vanata|ciuperci|ciuperca|capsuni|capsuna|afine|zmeura|piersici|nectarine|prune|cirese|pepene|spanac|rucola|broccoli|conopida|ridichi|sfecla|telina|praz|patrunjel|marar|busuioc|kiwi|mango|ananas|rodie|grapefruit|lime)\b/.test(
+      n,
+    ) &&
+    !/\b(sos|pasta|bulion|gem|dulceata|compot|chips|ketchup|zacusca|conserva|prajitura|biscuiti|ciocolata|inghetata|bomboane)\b/.test(
+      n,
+    )
+  ) {
+    return 'Produce';
   }
   if (/\b(hartie|detergent|sapun|sampon|servetele|saci|bureti|pasta dinti)\b/.test(n)) {
     return 'Household';
   }
-  if (/\b(pui|porc|vita|somon|ton|sunca|salam|bacon|carnati)\b/.test(n)) {
+  if (/\b(pui|porc|vita|curcan|somon|ton|peste|sunca|salam|bacon|carnati|muschi)\b/.test(n)) {
     return 'Meat & Fish';
   }
   return 'Pantry';

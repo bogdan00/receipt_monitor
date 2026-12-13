@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ProductAlias, ProductForecast } from '../types/models';
+import { formatDisplayName } from '../domain/normalization';
 import { classifyDepletionUrgency, isInactiveUrgency } from '../utils/statusClassifier';
 
 export interface ProductDetailSheetProps {
@@ -12,6 +13,12 @@ export interface ProductDetailSheetProps {
   onSetManualRemaining: (productKey: string, qty: number) => Promise<void>;
   onTogglePin: (productKey: string, pinned: boolean) => Promise<void>;
   onToggleIgnore: (productKey: string, ignored: boolean) => Promise<void>;
+  onSetExcludeFromClustering: (
+    productKey: string,
+    exclude: boolean,
+    fallbackDisplayName: string,
+    fallbackCategory: string,
+  ) => Promise<void>;
   onMergeAlias: (fromKey: string, intoKey: string) => Promise<void>;
   onRemoveAlias: (fromKey: string) => Promise<void>;
 }
@@ -26,6 +33,7 @@ export function ProductDetailSheet({
   onSetManualRemaining,
   onTogglePin,
   onToggleIgnore,
+  onSetExcludeFromClustering,
   onMergeAlias,
   onRemoveAlias,
 }: ProductDetailSheetProps) {
@@ -36,6 +44,8 @@ export function ProductDetailSheet({
   const [busy, setBusy] = useState(false);
 
   const meta = classifyDepletionUrgency(product.urgency);
+  const hasMultipleVariants =
+    product.clusteredVariants.length > 1 || product.mergedKeys.length > 0;
 
   const mergeCandidates = allForecasts.filter(
     (f) => f.productKey !== product.productKey,
@@ -74,6 +84,9 @@ export function ProductDetailSheet({
             </h2>
             <p className="muted-text">
               {product.category} • {product.purchaseCount} purchases
+              {product.clusteredVariants.length > 1
+                ? ` • ${product.clusteredVariants.length} grouped variants`
+                : ''}
               {product.barcodes.length > 0 ? ` • EAN ${product.barcodes[0]}` : ''}
             </p>
           </div>
@@ -212,6 +225,77 @@ export function ProductDetailSheet({
           </div>
         </div>
 
+        {/* Auto-Grouped Similar Variants */}
+        {product.clusteredVariants.length > 1 && (
+          <div className="card card-stack" data-testid="auto-cluster-section">
+            <h3 className="section-title" style={{ fontSize: 15 }}>
+              Auto-Grouped Similar Items ({product.clusteredVariants.length})
+            </h3>
+            <p className="muted-text">
+              Similar Lidl varieties or pack sizes are combined into one forecast. Tap{' '}
+              <strong>Keep Separate</strong> on any item to track it individually.
+            </p>
+            <div className="history-list" data-testid="auto-cluster-variants-list">
+              {product.clusteredVariants.map((variant) => (
+                <div key={variant.productKey} className="history-row">
+                  <div style={{ minWidth: 0 }}>
+                    <div>
+                      <strong>{variant.displayName}</strong>
+                    </div>
+                    <div className="muted-text">
+                      {variant.purchaseCount}{' '}
+                      {variant.purchaseCount === 1 ? 'buy' : 'buys'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-subtle"
+                    style={{ minHeight: 36, padding: '4px 10px', flexShrink: 0 }}
+                    disabled={busy}
+                    onClick={() =>
+                      void runAction(() =>
+                        onSetExcludeFromClustering(
+                          variant.productKey,
+                          true,
+                          variant.displayName,
+                          product.category,
+                        ),
+                      )
+                    }
+                    data-testid={`split-variant-${variant.productKey}`}
+                  >
+                    Keep Separate
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {product.excludeFromClustering && (
+          <div className="banner banner-info" data-testid="cluster-excluded-banner">
+            <span>This item is currently kept separate from automatic similar-item grouping.</span>
+            <button
+              type="button"
+              className="btn-subtle"
+              disabled={busy}
+              onClick={() =>
+                void runAction(() =>
+                  onSetExcludeFromClustering(
+                    product.productKey,
+                    false,
+                    product.displayName,
+                    product.category,
+                  ),
+                )
+              }
+              data-testid="reenable-clustering-btn"
+            >
+              Re-enable Auto-Grouping
+            </button>
+          </div>
+        )}
+
         {/* Alias Merging */}
         <div className="card card-stack">
           <h3 className="section-title" style={{ fontSize: 15 }}>
@@ -285,7 +369,11 @@ export function ProductDetailSheet({
                     <strong>{obs.purchasedAt.slice(0, 10)}</strong> • {obs.baseQuantity}{' '}
                     {obs.unit}
                   </div>
-                  <div className="muted-text">{obs.storeName}</div>
+                  <div className="muted-text">
+                    {hasMultipleVariants
+                      ? `${formatDisplayName(obs.rawName)} • ${obs.storeName}`
+                      : obs.storeName}
+                  </div>
                 </div>
                 <div style={{ textAlign: 'right', flexShrink: 0 }}>
                   <div>{obs.lineTotal.toFixed(2)} RON</div>
@@ -302,3 +390,4 @@ export function ProductDetailSheet({
     </div>
   );
 }
+

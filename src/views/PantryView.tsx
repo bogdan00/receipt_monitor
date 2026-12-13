@@ -81,7 +81,8 @@ export function PantryView({
       if (!showIgnored && item.ignored) return false;
       if (!matchesFilter(item.urgency, filter, hasQuery)) return false;
       if (hasQuery) {
-        const hay = `${item.displayName} ${item.category} ${item.barcodes.join(' ')}`.toLowerCase();
+        const variantNames = item.clusteredVariants.map((v) => v.displayName).join(' ');
+        const hay = `${item.displayName} ${variantNames} ${item.category} ${item.barcodes.join(' ')}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
@@ -269,6 +270,11 @@ export function PantryView({
                       </span>
                       {item.avgIntervalDays !== null && (
                         <span>every ~{item.avgIntervalDays}d</span>
+                      )}
+                      {item.clusteredVariants.length > 1 && (
+                        <span data-testid="variant-count-meta">
+                          {item.clusteredVariants.length} variants
+                        </span>
                       )}
                     </div>
                   </div>

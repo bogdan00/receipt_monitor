@@ -8,6 +8,7 @@
 
 import type {
   BaseUnit,
+  ClusteredVariant,
   DepletionUrgency,
   ForecastConfidence,
   ProductAlias,
@@ -18,6 +19,7 @@ import type {
 } from '../types/models';
 import { classifyDepletionUrgency, isOverdueSortedAscending } from '../utils/statusClassifier';
 import { inferCategory, resolveCanonicalKey } from './normalization';
+import { buildProductClusterPlan, type ClusterCandidate } from './productClustering';
 
 const MS_PER_DAY = 86_400_000;
 const EWMA_DECAY = 0.7;
@@ -50,6 +52,11 @@ export interface ForecastOptions {
    * or single-purchase items unpurchased for > maxCadenceDays) move into `'inactive'`.
    */
   maxCadenceDays?: number;
+  /**
+   * Automatically cluster similar staple variants (e.g., "Ardei rosu" + "Ardei capia" -> "Ardei").
+   * Defaults to true; per-SKU `excludeFromClustering` opt-outs are always respected.
+   */
+  enableSmartClustering?: boolean;
 }
 
 /**
@@ -173,6 +180,22 @@ interface AggregatedBucket {
   latestTimestamp: number;
   unit: BaseUnit;
   observations: PurchaseObservation[];
+  clusteredVariants: ClusteredVariant[];
+  clusterFamilyLabel?: string;
+}
+
+function resolveBucketDisplayName(
+  prefDisplayName: string | undefined,
+  clusterFamilyLabel: string | undefined,
+  latestDisplayName: string,
+): string {
+  if (prefDisplayName && prefDisplayName.trim()) {
+    return prefDisplayName;
+  }
+  if (clusterFamilyLabel && clusterFamilyLabel.trim()) {
+    return clusterFamilyLabel;
+  }
+  return latestDisplayName;
 }
 
 /**
@@ -201,6 +224,74 @@ function addDaysIso(baseMs: number, days: number): string {
   return target.toISOString().slice(0, 10);
 }
 
+function applySmartClusteringToBuckets(
+  rawBuckets: Map<string, AggregatedBucket>,
+  trackedMap: ReadonlyMap<string, TrackedProduct>,
+): Map<string, AggregatedBucket> {
+  const excludedKeys = new Set<string>();
+  for (const [key, pref] of trackedMap.entries()) {
+    if (pref.excludeFromClustering) {
+      excludedKeys.add(key);
+    }
+  }
+
+  const candidates: ClusterCandidate[] = [];
+  for (const bucket of rawBuckets.values()) {
+    const pref = trackedMap.get(bucket.canonicalKey);
+    const displayName = pref?.displayName || bucket.latestDisplayName;
+    const category = pref?.category || inferCategory(displayName);
+    candidates.push({
+      productKey: bucket.canonicalKey,
+      displayName,
+      category,
+      unit: bucket.unit,
+      purchaseCount: bucket.observations.length,
+      latestTimestamp: bucket.latestTimestamp,
+    });
+  }
+
+  const plan = buildProductClusterPlan(candidates, excludedKeys);
+  const clustered = new Map<string, AggregatedBucket>();
+
+  for (const bucket of rawBuckets.values()) {
+    const repKey = plan.keyToClusterRep.get(bucket.canonicalKey) ?? bucket.canonicalKey;
+    const existing = clustered.get(repKey);
+    if (!existing) {
+      clustered.set(repKey, {
+        canonicalKey: repKey,
+        barcodes: new Set(bucket.barcodes),
+        mergedKeys: new Set(bucket.mergedKeys),
+        latestDisplayName: bucket.latestDisplayName,
+        latestTimestamp: bucket.latestTimestamp,
+        unit: bucket.unit,
+        observations: [...bucket.observations],
+        clusteredVariants: plan.clusterVariantsByRep.get(repKey) ?? [],
+        clusterFamilyLabel: plan.clusterDisplayName.get(repKey),
+      });
+      if (bucket.canonicalKey !== repKey) {
+        clustered.get(repKey)!.mergedKeys.add(bucket.canonicalKey);
+      }
+      continue;
+    }
+
+    for (const bc of bucket.barcodes) existing.barcodes.add(bc);
+    for (const mk of bucket.mergedKeys) existing.mergedKeys.add(mk);
+    if (bucket.canonicalKey !== repKey) {
+      existing.mergedKeys.add(bucket.canonicalKey);
+    }
+    if (bucket.latestTimestamp >= existing.latestTimestamp) {
+      existing.latestTimestamp = bucket.latestTimestamp;
+      existing.latestDisplayName = bucket.latestDisplayName;
+      existing.unit = bucket.unit;
+    }
+    for (const obs of bucket.observations) {
+      existing.observations.push(obs);
+    }
+  }
+
+  return clustered;
+}
+
 /**
  * Computes household depletion forecasts for every product present across receipts.
  */
@@ -218,13 +309,14 @@ export function computePantryForecasts(
   const maxCadenceDays = clampMaxCadenceDays(
     options.maxCadenceDays ?? DEFAULT_MAX_CADENCE_DAYS,
   );
+  const enableSmartClustering = options.enableSmartClustering ?? true;
 
   const trackedMap = new Map<string, TrackedProduct>();
   for (const tp of trackedProducts) {
     trackedMap.set(tp.productKey, tp);
   }
 
-  const buckets = new Map<string, AggregatedBucket>();
+  const rawBuckets = new Map<string, AggregatedBucket>();
 
   for (const receipt of receipts) {
     if (receipt.items.length === 0) continue;
@@ -235,7 +327,7 @@ export function computePantryForecasts(
       const canonicalKey = resolveCanonicalKey(item.productKey, aliases);
       const baseQty = Math.max(0.01, item.quantity * item.packSize);
 
-      let bucket = buckets.get(canonicalKey);
+      let bucket = rawBuckets.get(canonicalKey);
       if (!bucket) {
         bucket = {
           canonicalKey,
@@ -245,8 +337,9 @@ export function computePantryForecasts(
           latestTimestamp: ts,
           unit: item.unit,
           observations: [],
+          clusteredVariants: [],
         };
-        buckets.set(canonicalKey, bucket);
+        rawBuckets.set(canonicalKey, bucket);
       }
 
       if (item.barcode) bucket.barcodes.add(item.barcode);
@@ -275,6 +368,10 @@ export function computePantryForecasts(
     }
   }
 
+  const buckets = enableSmartClustering
+    ? applySmartClusteringToBuckets(rawBuckets, trackedMap)
+    : rawBuckets;
+
   const forecasts: ProductForecast[] = [];
 
   for (const bucket of buckets.values()) {
@@ -284,7 +381,11 @@ export function computePantryForecasts(
     const latestEvent = events[events.length - 1];
 
     const pref = trackedMap.get(bucket.canonicalKey);
-    const displayName = pref?.displayName || bucket.latestDisplayName;
+    const displayName = resolveBucketDisplayName(
+      pref?.displayName,
+      bucket.clusterFamilyLabel,
+      bucket.latestDisplayName,
+    );
     const category = pref?.category || inferCategory(displayName);
 
     const avgUnitPrice =
@@ -420,6 +521,8 @@ export function computePantryForecasts(
       unit: bucket.unit,
       barcodes: Array.from(bucket.barcodes).sort(),
       mergedKeys: Array.from(bucket.mergedKeys).sort(),
+      clusteredVariants: bucket.clusteredVariants,
+      excludeFromClustering: pref?.excludeFromClustering ?? false,
       pinned: pref?.pinned ?? false,
       ignored: pref?.ignored ?? false,
       checkedOnShoppingList: pref?.checkedOnShoppingList ?? false,

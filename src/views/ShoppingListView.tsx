@@ -220,6 +220,9 @@ export function ShoppingListView({
                     <div className="product-meta">
                       <span>Usual buy: {item.lastPurchaseQty} {item.unit}</span>
                       {item.predictedRunoutDate && <span>Out: {item.predictedRunoutDate}</span>}
+                      {item.clusteredVariants.length > 1 && (
+                        <span>{item.clusteredVariants.length} variants</span>
+                      )}
                     </div>
                   </div>
                 </button>

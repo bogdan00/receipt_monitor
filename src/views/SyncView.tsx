@@ -58,6 +58,7 @@ export interface SyncViewProps {
   horizonDays: number;
   inactiveCutoffDays: number;
   maxCadenceDays: number;
+  smartClusteringEnabled: boolean;
   proxyUrl: string;
   proxyAccessKey: string;
   hasBundledAccessKey: boolean;
@@ -70,6 +71,7 @@ export interface SyncViewProps {
   onHorizonChange: (days: number) => void;
   onInactiveCutoffChange: (days: number) => void;
   onMaxCadenceChange: (days: number) => void;
+  onSmartClusteringChange: (enabled: boolean) => void;
   onExportBackup: () => Promise<string>;
   onProxyUrlChange: (url: string) => void;
   onProxyAccessKeyChange: (key: string) => void;
@@ -111,6 +113,7 @@ export function SyncView({
   horizonDays,
   inactiveCutoffDays,
   maxCadenceDays,
+  smartClusteringEnabled,
   proxyUrl,
   proxyAccessKey,
   hasBundledAccessKey,
@@ -123,6 +126,7 @@ export function SyncView({
   onHorizonChange,
   onInactiveCutoffChange,
   onMaxCadenceChange,
+  onSmartClusteringChange,
   onExportBackup,
   onProxyUrlChange,
   onProxyAccessKeyChange,
@@ -854,6 +858,21 @@ export function SyncView({
                 {opt.label}
               </option>
             ))}
+          </select>
+        </div>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="settings-clustering-select">
+            Smart Similar-Item Grouping (e.g. Ardei Rosu + Ardei Capia)
+          </label>
+          <select
+            id="settings-clustering-select"
+            value={smartClusteringEnabled ? 'on' : 'off'}
+            onChange={(e) => onSmartClusteringChange(e.target.value === 'on')}
+            data-testid="settings-clustering-select"
+          >
+            <option value="on">On — Auto-group similar varieties &amp; pack sizes (Default)</option>
+            <option value="off">Off — Keep every Lidl barcode separate</option>
           </select>
         </div>
 

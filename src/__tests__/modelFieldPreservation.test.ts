@@ -74,6 +74,7 @@ function makeFullSentinelTrackedProduct(
     manualRemainingUpdatedAt: 1500,
     markedOutAt: 1200,
     customCadenceDays: 4,
+    excludeFromClustering: false,
     notes: 'Prefer 3.5% fat',
     updatedAt: 2000,
   };

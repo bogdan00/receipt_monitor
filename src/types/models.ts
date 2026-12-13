@@ -119,6 +119,8 @@ export interface TrackedProduct {
   markedOutAt?: number;
   /** Optional user override for average days per unit */
   customCadenceDays?: number;
+  /** Opt this SKU out of automatic similar-item clustering */
+  excludeFromClustering?: boolean;
   /** Optional user note */
   notes?: string;
   /** Last update epoch ms */
@@ -170,6 +172,12 @@ export interface PurchaseObservation {
   rawName: string;
 }
 
+export interface ClusteredVariant {
+  productKey: string;
+  displayName: string;
+  purchaseCount: number;
+}
+
 export interface ProductForecast {
   productKey: string;
   displayName: string;
@@ -177,6 +185,10 @@ export interface ProductForecast {
   unit: BaseUnit;
   barcodes: string[];
   mergedKeys: string[];
+  /** Auto-grouped similar SKU variants combined into this forecast (length >= 2 when clustered) */
+  clusteredVariants: ClusteredVariant[];
+  /** True when this SKU was explicitly excluded from auto-clustering by the user */
+  excludeFromClustering: boolean;
   pinned: boolean;
   ignored: boolean;
   checkedOnShoppingList: boolean;

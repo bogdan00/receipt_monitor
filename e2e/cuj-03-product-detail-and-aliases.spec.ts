@@ -47,4 +47,84 @@ test.describe('CUJ-03: Product Detail, Stock Overrides & Alias Merging', () => {
     await expect(page.getByTestId('product-card-ean:20010011')).toContainText(/6 buys/i);
     await expect(page.getByTestId('product-card-ean:20010011')).toContainText(/Out today/i);
   });
+
+  test('auto-clusters similar items (Ardei Rosu + Ardei Capia -> Ardei), supports variant search, Keep Separate, and Settings toggle', async ({
+    page,
+  }) => {
+    await page.goto('./');
+
+    const dayMs = 86_400_000;
+    const now = Date.now();
+    const makeTicket = (id: string, daysAgo: number, name: string, ean: string) => ({
+      id,
+      date: new Date(now - daysAgo * dayMs).toISOString(),
+      storeCode: 'Lidl RO',
+      totalAmount: 9.99,
+      itemsLine: [
+        {
+          name,
+          codeInput: ean,
+          quantity: '0,8',
+          isWeight: true,
+          currentUnitPrice: '12,49',
+          originalAmount: '9,99',
+        },
+      ],
+    });
+    const payload = JSON.stringify([
+      makeTicket('ARDEI-1', 14, 'ARDEI ROSU', '20077701'),
+      makeTicket('ARDEI-2', 8, 'ARDEI CAPIA', '20077702'),
+      makeTicket('ARDEI-3', 2, 'ARDEI ROSU', '20077701'),
+      makeTicket('ARDEI-HOT', 3, 'ARDEI IUTE', '20077703'),
+    ]);
+
+    await page.getByTestId('tab-sync').click();
+    await page.getByTestId('advanced-sync-toggle').click();
+    await page.getByTestId('import-json-textarea').fill(payload);
+    await page.getByTestId('import-json-btn').click();
+    await expect(page.getByTestId('import-feedback')).toContainText(/Imported 4 new receipt/i);
+
+    // Ardei Rosu + Ardei Capia auto-cluster into "Ardei" (3 buys, 2 variants); Ardei Iute stays separate!
+    await page.getByTestId('tab-pantry').click();
+    await expect(page.getByTestId('product-card-ean:20077701')).toContainText(/Ardei/i);
+    await expect(page.getByTestId('product-card-ean:20077701')).toContainText(/3 buys/i);
+    await expect(page.getByTestId('product-card-ean:20077701')).toContainText(/2 variants/i);
+    await expect(page.getByTestId('product-card-ean:20077702')).toHaveCount(0);
+    await expect(page.getByTestId('product-card-ean:20077703')).toBeVisible();
+
+    // Searching by variant name ("capia") surfaces the merged Ardei card!
+    await page.getByTestId('pantry-search-input').fill('capia');
+    await expect(page.getByTestId('product-card-ean:20077701')).toBeVisible();
+    await expect(page.getByTestId('product-card-ean:20077703')).toBeHidden();
+    await page.getByTestId('pantry-search-input').fill('');
+
+    // Open Ardei detail -> verify Auto-Grouped Similar Items list -> click Keep Separate on Ardei Capia
+    await page.getByTestId('product-card-ean:20077701').click();
+    await expect(page.getByTestId('auto-cluster-section')).toBeVisible();
+    await expect(page.getByTestId('auto-cluster-variants-list')).toContainText(/Ardei Capia/i);
+    await page.getByTestId('split-variant-ean:20077702').click();
+    await expect(page.getByTestId('auto-cluster-section')).toHaveCount(0);
+    await page.getByTestId('close-product-detail-btn').click();
+
+    // Ardei Capia is now its own card and persists across reload!
+    await expect(page.getByTestId('product-card-ean:20077702')).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('product-card-ean:20077702')).toBeVisible();
+    await expect(page.getByTestId('product-card-ean:20077701')).toContainText(/2 buys/i);
+
+    // Re-enable Auto-Grouping on Ardei Capia merges it back into Ardei immediately
+    await page.getByTestId('product-card-ean:20077702').click();
+    await expect(page.getByTestId('cluster-excluded-banner')).toBeVisible();
+    await page.getByTestId('reenable-clustering-btn').click();
+    await expect(page.getByTestId('product-card-ean:20077701')).toContainText(/3 buys/i);
+    await expect(page.getByTestId('product-card-ean:20077702')).toHaveCount(0);
+
+    // Disabling Smart Similar-Item Grouping in Settings separates them globally
+    await page.getByTestId('tab-sync').click();
+    await expect(page.getByTestId('settings-clustering-select')).toHaveValue('on');
+    await page.getByTestId('settings-clustering-select').selectOption('off');
+    await page.getByTestId('tab-pantry').click();
+    await expect(page.getByTestId('product-card-ean:20077702')).toBeVisible();
+  });
 });
+

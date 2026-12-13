@@ -12,6 +12,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    id: '2026-12-13-smart-similar-item-clustering',
+    date: '2026-12-13',
+    title: 'Smart Similar-Item Clustering',
+    highlights: [
+      'Automatically groups equivalent produce varieties and staple pack sizes into one unified forecast (e.g., Ardei Rosu + Ardei Capia -> Ardei, Rosii + Rosii Cherry -> Rosii, and equivalent dairy/pantry pack sizes).',
+      'Protects distinct items (like Ardei Iute, Sos de Rosii, Apa Minerala vs Plata, or Bio dairy) from false merges, lets you search by any variant name, and gives you 1-tap Keep Separate controls inside Product Detail plus a global toggle in Settings.',
+    ],
+  },
+  {
     id: '2026-12-13-regular-staples-frequency',
     date: '2026-12-13',
     title: 'Regular Staples Frequency Filter',
