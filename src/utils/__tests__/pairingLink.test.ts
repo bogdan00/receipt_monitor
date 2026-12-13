@@ -17,6 +17,12 @@ describe('pairingLink (#pair= fragment handoff)', () => {
     const hash = url.slice(url.indexOf('#'));
     const parsed = parsePairingFragment(hash);
     expect(parsed).toEqual({ refreshToken: token, country: 'RO' });
+
+    // Also tolerates full URL with trailing copied text/whitespace
+    expect(parsePairingFragment(`${url} — Open on your phone\n`)).toEqual({
+      refreshToken: token,
+      country: 'RO',
+    });
   });
 
   it('returns null for non-pairing or malformed hashes', () => {

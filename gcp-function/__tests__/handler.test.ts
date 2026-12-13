@@ -82,11 +82,6 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
               tickets: [{ id: 'T-NEW' }, { id: 'T-OLD' }],
             });
           }
-          if (url.endsWith('/api/v2/RO/tickets/T-NEW')) {
-            expect(hdrs['Accept-Language']).toBe('ro');
-            // Simulate v2 returning summary without items -> handler automatically falls back to v3
-            return jsonResponse({ id: 'T-NEW', date: '2026-12-07T10:00:00Z', totalAmount: 13.38 });
-          }
           if (url.endsWith('/api/v3/RO/tickets/T-NEW')) {
             expect(hdrs.App).toBe('com.lidlplus.app');
             expect(hdrs['Accept-Language']).toBe('ro');
@@ -109,8 +104,55 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
     expect(body.refreshToken).toBe('rt-2');
     expect(body.hasMore).toBe(false);
     expect(fetchedUrls.some((u) => u.includes('T-OLD'))).toBe(false);
-    expect(fetchedUrls.some((u) => u.includes('/api/v2/RO/tickets/T-NEW'))).toBe(true);
     expect(fetchedUrls.some((u) => u.includes('/api/v3/RO/tickets/T-NEW'))).toBe(true);
+    // Must not issue a wasted v2 detail call when v3 already returned itemsLine
+    expect(fetchedUrls.some((u) => u.includes('/api/v2/RO/tickets/T-NEW'))).toBe(false);
+  });
+
+  it('falls back to /api/v2 ticket details only when /api/v3 returns summary without items or HTML', async () => {
+    const fetchedUrls: string[] = [];
+    const res = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/sync',
+        headers: {},
+        body: {
+          mode: 'lidl_plus',
+          country: 'DE',
+          languageCode: 'de-DE',
+          refreshToken: 'rt-1',
+          knownIds: [],
+          page: 1,
+        },
+      },
+      {
+        fetchImpl: async (url) => {
+          fetchedUrls.push(url);
+          if (url.includes('/connect/token')) {
+            return jsonResponse({ access_token: 'at-1', refresh_token: 'rt-2' });
+          }
+          if (url.includes('pageNumber=1')) {
+            return jsonResponse({ totalCount: 1, size: 25, tickets: [{ id: 'T-FALLBACK' }] });
+          }
+          if (url.endsWith('/api/v3/DE/tickets/T-FALLBACK')) {
+            return jsonResponse({ id: 'T-FALLBACK', date: '2026-12-07T10:00:00Z', totalAmount: 5.0 });
+          }
+          if (url.endsWith('/api/v2/DE/tickets/T-FALLBACK')) {
+            return jsonResponse({
+              id: 'T-FALLBACK',
+              date: '2026-12-07T10:00:00Z',
+              totalAmount: 5.0,
+              itemsLine: [{ name: 'MILCH 1L', quantity: 1, currentUnitPrice: 1.29 }],
+            });
+          }
+          return jsonResponse({}, 404);
+        },
+      },
+    );
+
+    expect(res.status).toBe(200);
+    expect(fetchedUrls.some((u) => u.includes('/api/v3/DE/tickets/T-FALLBACK'))).toBe(true);
+    expect(fetchedUrls.some((u) => u.includes('/api/v2/DE/tickets/T-FALLBACK'))).toBe(true);
   });
 
   it('flags Romanian MLA web NATIVE-only (isHtml=false) receipts with actionable diagnostics', async () => {
@@ -418,7 +460,7 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
               tickets: [{ id: 'T-FLAKY' }],
             });
           }
-          if (url.endsWith('/api/v2/RO/tickets/T-FLAKY')) {
+          if (url.endsWith('/api/v3/RO/tickets/T-FLAKY')) {
             detailAttempts += 1;
             if (detailAttempts === 1) {
               return new Response('Service temporarily unavailable', { status: 503 });

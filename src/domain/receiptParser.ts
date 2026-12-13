@@ -374,7 +374,14 @@ export function parseLidlPlusTicket(
 
   if (rawLines.length > 0) {
     items = rawLines
-      .filter((l): l is Record<string, unknown> => typeof l === 'object' && l !== null)
+      .filter((l): l is Record<string, unknown> => {
+        if (typeof l !== 'object' || l === null) return false;
+        const rec = l as Record<string, unknown>;
+        // Skip negative-amount voucher/return/SGR-credit lines (e.g. originalAmount: "-6,50")
+        const rawOrig = rec.originalAmount ?? rec.extendedAmount ?? rec.lineTotal;
+        if (rawOrig !== undefined && parseLocaleNumber(rawOrig) < 0) return false;
+        return true;
+      })
       .map((line, idx) => {
         const rawName =
           pickFirstNonEmptyString(line, ['name', 'description', 'rawName', 'displayName']) ||

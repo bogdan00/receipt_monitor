@@ -530,46 +530,16 @@ async function handleLidlPlusSync(
     | { ok: false; id: string; reason: string; circuitOpen: boolean }
   > => {
     const encodedId = encodeURIComponent(id);
-    const v2Url = `https://tickets.lidlplus.com/api/v2/${opts.country}/tickets/${encodedId}`;
     const v3Url = `https://tickets.lidlplus.com/api/v3/${opts.country}/tickets/${encodedId}`;
+    const v2Url = `https://tickets.lidlplus.com/api/v2/${opts.country}/tickets/${encodedId}`;
 
-    // Try v2 first (canonical structured itemsLine[] endpoint for RO & EU),
-    // then v3 if v2 fails OR returns no items/HTML.
+    // Try v3 first (live-verified 200 OK with structured itemsLine[] on RO 2023–2026 receipts,
+    // while v2 returns HTTP 400), then fall back to v2 if v3 fails OR returns no items/HTML.
     let bestData: Record<string, unknown> | null = null;
     let lastError = '';
     let lastCircuitOpen = false;
-    let v2Status: number | string = 'none';
-    let v3Status: number | string = 'skipped';
-
-    const v2Outcome = await executeWithRetryAndHysteresis(
-      () => boundedFetch(fetchImpl, v2Url, { method: 'GET', headers: apiHeaders }, opts.timeoutMs),
-      breaker,
-      opts.retryPolicy,
-      `Lidl ticket v2 (${id})`,
-    );
-
-    if (v2Outcome.ok) {
-      v2Status = v2Outcome.response.status;
-      const parsedV2 = await parseJsonBodySafe<Record<string, unknown>>(
-        v2Outcome.response,
-        `Lidl ticket v2 (${id})`,
-      );
-      if (parsedV2.ok) {
-        bestData = parsedV2.data;
-        if (hasReceiptContent(bestData)) {
-          return { ok: true, ticket: { ...rec, ...bestData, id } };
-        }
-      } else {
-        lastError = parsedV2.error;
-      }
-    } else {
-      v2Status = v2Outcome.response?.status ?? 'err';
-      lastError = v2Outcome.error;
-      lastCircuitOpen = v2Outcome.circuitOpen;
-      if (v2Outcome.circuitOpen) {
-        return { ok: false, id, reason: lastError, circuitOpen: true };
-      }
-    }
+    let v3Status: number | string = 'none';
+    let v2Status: number | string = 'skipped';
 
     const v3Outcome = await executeWithRetryAndHysteresis(
       () => boundedFetch(fetchImpl, v3Url, { method: 'GET', headers: apiHeaders }, opts.timeoutMs),
@@ -585,17 +555,47 @@ async function handleLidlPlusSync(
         `Lidl ticket v3 (${id})`,
       );
       if (parsedV3.ok) {
-        if (hasReceiptContent(parsedV3.data) || !bestData) {
-          bestData = parsedV3.data;
+        bestData = parsedV3.data;
+        if (hasReceiptContent(bestData)) {
+          return { ok: true, ticket: { ...rec, ...bestData, id } };
         }
       } else {
         lastError = parsedV3.error;
       }
     } else {
       v3Status = v3Outcome.response?.status ?? 'err';
+      lastError = v3Outcome.error;
+      lastCircuitOpen = v3Outcome.circuitOpen;
+      if (v3Outcome.circuitOpen) {
+        return { ok: false, id, reason: lastError, circuitOpen: true };
+      }
+    }
+
+    const v2Outcome = await executeWithRetryAndHysteresis(
+      () => boundedFetch(fetchImpl, v2Url, { method: 'GET', headers: apiHeaders }, opts.timeoutMs),
+      breaker,
+      opts.retryPolicy,
+      `Lidl ticket v2 (${id})`,
+    );
+
+    if (v2Outcome.ok) {
+      v2Status = v2Outcome.response.status;
+      const parsedV2 = await parseJsonBodySafe<Record<string, unknown>>(
+        v2Outcome.response,
+        `Lidl ticket v2 (${id})`,
+      );
+      if (parsedV2.ok) {
+        if (hasReceiptContent(parsedV2.data) || !bestData) {
+          bestData = parsedV2.data;
+        }
+      } else {
+        lastError = parsedV2.error;
+      }
+    } else {
+      v2Status = v2Outcome.response?.status ?? 'err';
       if (!bestData) {
-        lastError = v3Outcome.error;
-        lastCircuitOpen = v3Outcome.circuitOpen;
+        lastError = v2Outcome.error;
+        lastCircuitOpen = v2Outcome.circuitOpen;
       }
     }
 
@@ -603,7 +603,7 @@ async function handleLidlPlusSync(
       if (!hasReceiptContent(bestData) && schemaDiagnostics.length === 0) {
         const keys = Object.keys(bestData).slice(0, 15).join(', ');
         schemaDiagnostics.push(
-          `Lidl ${opts.country} ticket detail (v2=${v2Status}, v3=${v3Status}) returned keys [${keys}] without itemsLine or htmlPrintedReceipt.`,
+          `Lidl ${opts.country} ticket detail (v3=${v3Status}, v2=${v2Status}) returned keys [${keys}] without itemsLine or htmlPrintedReceipt.`,
         );
       }
       return { ok: true, ticket: { ...rec, ...bestData, id } };
@@ -612,7 +612,7 @@ async function handleLidlPlusSync(
     return {
       ok: false,
       id,
-      reason: lastError || `Lidl ticket detail failed (v2=${v2Status}, v3=${v3Status})`,
+      reason: lastError || `Lidl ticket detail failed (v3=${v3Status}, v2=${v2Status})`,
       circuitOpen: lastCircuitOpen,
     };
   };

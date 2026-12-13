@@ -63,8 +63,10 @@ export function buildPairingUrl(
 }
 
 export function parsePairingFragment(hash: string): PairingPayload | null {
-  if (!hash || !hash.startsWith(PAIR_PREFIX)) return null;
-  const encoded = hash.slice(PAIR_PREFIX.length).trim();
+  if (!hash) return null;
+  const match = hash.match(/#pair=([A-Za-z0-9_-]+)/);
+  if (!match) return null;
+  const encoded = match[1];
   if (!encoded) return null;
   try {
     const raw = fromBase64Url(encoded);

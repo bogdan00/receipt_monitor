@@ -44,6 +44,15 @@ describe('Lidl receipt parsers (Lidl Plus JSON, Lidl RO MLA, HTML & sparse schem
           originalAmount: 15.61,
           discounts: [{ amount: 1.0 }],
         },
+        {
+          name: 'VOUCHER GARANTIE SGR',
+          codeInput: '99990001',
+          quantity: '1',
+          isWeight: false,
+          currentUnitPrice: '0,00',
+          originalAmount: '-6,50',
+          discounts: [],
+        },
       ],
     };
 
@@ -51,6 +60,7 @@ describe('Lidl receipt parsers (Lidl Plus JSON, Lidl RO MLA, HTML & sparse schem
     expect(receipt.id).toBe('lidl-260001618820261207110634');
     expect(receipt.isNativeOnlySummary).toBe(false);
     expect(receipt.items).toHaveLength(3);
+    expect(receipt.items.some((it) => /VOUCHER/i.test(it.rawName))).toBe(false);
 
     const milk = receipt.items[0];
     expect(milk.productKey).toBe('ean:20010011');
