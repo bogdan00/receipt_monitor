@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { handleProxyRequest } from '../src/handler';
+import { HysteresisCircuitBreaker } from '../src/retryPolicy';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -365,5 +366,215 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
 
     expect(blocked.status).toBe(422);
     expect((blocked.body as { status: string }).status).toBe('captcha_blocked');
+  });
+
+  it('retries transient 503/network detail failures with exponential backoff and succeeds cleanly', async () => {
+    let detailAttempts = 0;
+    const sleepCalls: number[] = [];
+
+    const res = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/sync',
+        headers: {},
+        body: {
+          mode: 'lidl_plus',
+          country: 'RO',
+          languageCode: 'ro-RO',
+          refreshToken: 'rt-1',
+          knownIds: [],
+          page: 1,
+        },
+      },
+      {
+        retryPolicy: {
+          maxAttempts: 3,
+          baseDelayMs: 100,
+          maxDelayMs: 1000,
+          jitterRatio: 0,
+          hysteresis: { failureThresholdToOpen: 3, successThresholdToClose: 2, cooldownMs: 500 },
+          sleepImpl: async (ms) => {
+            sleepCalls.push(ms);
+          },
+          nowImpl: () => 1_000,
+          randomImpl: () => 0.5,
+        },
+        fetchImpl: async (url) => {
+          if (url.includes('/connect/token')) {
+            return jsonResponse({ access_token: 'at-1', refresh_token: 'rt-2' });
+          }
+          if (url.includes('pageNumber=1')) {
+            return jsonResponse({
+              totalCount: 1,
+              size: 25,
+              tickets: [{ id: 'T-FLAKY' }],
+            });
+          }
+          if (url.endsWith('/api/v3/RO/tickets/T-FLAKY')) {
+            detailAttempts += 1;
+            if (detailAttempts === 1) {
+              return new Response('Service temporarily unavailable', { status: 503 });
+            }
+            if (detailAttempts === 2) {
+              throw new Error('ECONNRESET');
+            }
+            return jsonResponse({
+              id: 'T-FLAKY',
+              date: '2026-12-10T10:00:00Z',
+              totalAmount: 6.69,
+              itemsLine: [{ name: 'PILOS LAPTE 3.5% 1L', quantity: 1, currentUnitPrice: 6.69 }],
+            });
+          }
+          return jsonResponse({}, 404);
+        },
+      },
+    );
+
+    expect(res.status).toBe(200);
+    expect(detailAttempts).toBe(3);
+    // Exponential backoff: 100ms then 200ms
+    expect(sleepCalls).toEqual([100, 200]);
+    const body = res.body as { tickets: Array<{ id: string }>; failedDetailCount: number };
+    expect(body.tickets).toHaveLength(1);
+    expect(body.tickets[0].id).toBe('T-FLAKY');
+    expect(body.failedDetailCount).toBe(0);
+  });
+
+  it('enforces asymmetric hysteresis on circuit breaker (3 failures to open, 2 successes to close)', () => {
+    const breaker = new HysteresisCircuitBreaker({
+      failureThresholdToOpen: 3,
+      successThresholdToClose: 2,
+      cooldownMs: 1_000,
+    });
+
+    expect(breaker.getState(0)).toBe('closed');
+    breaker.recordFailure(100);
+    breaker.recordFailure(200);
+    expect(breaker.getState(200)).toBe('closed');
+
+    // 3rd consecutive failure trips open
+    breaker.recordFailure(300);
+    expect(breaker.getState(300)).toBe('open');
+    expect(breaker.canExecute(1_299)).toBe(false);
+
+    // After cooldown -> half_open
+    expect(breaker.canExecute(1_300)).toBe(true);
+    expect(breaker.getState(1_300)).toBe('half_open');
+
+    // 1 success is NOT enough to close (hysteresis prevents flapping)
+    breaker.recordSuccess();
+    expect(breaker.getState(1_350)).toBe('half_open');
+
+    // 2nd consecutive success closes the circuit
+    breaker.recordSuccess();
+    expect(breaker.getState(1_400)).toBe('closed');
+
+    // Tripping again -> half_open failure immediately re-opens
+    breaker.recordFailure(2_000);
+    breaker.recordFailure(2_001);
+    breaker.recordFailure(2_002);
+    expect(breaker.getState(2_002)).toBe('open');
+    expect(breaker.canExecute(3_002)).toBe(true);
+    breaker.recordFailure(3_010);
+    expect(breaker.getState(3_010)).toBe('open');
+  });
+
+  it('never silently emits hollow summary-only tickets on persistent detail failure and reports unreadable error streams gracefully', async () => {
+    let clock = 1_000;
+    const sleepCalls: number[] = [];
+
+    const brokenBodyResponse = {
+      ok: false,
+      status: 502,
+      statusText: 'Bad Gateway',
+      headers: new Headers(),
+      text: async () => {
+        throw new Error('stream aborted');
+      },
+    } as unknown as Response;
+
+    const listErrRes = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/sync',
+        headers: {},
+        body: {
+          mode: 'lidl_plus',
+          country: 'RO',
+          refreshToken: 'rt-1',
+          knownIds: [],
+          page: 1,
+        },
+      },
+      {
+        retryPolicy: {
+          maxAttempts: 2,
+          baseDelayMs: 50,
+          jitterRatio: 0,
+          hysteresis: { failureThresholdToOpen: 3, successThresholdToClose: 2, cooldownMs: 500 },
+          sleepImpl: async (ms) => {
+            sleepCalls.push(ms);
+            clock += ms;
+          },
+          nowImpl: () => clock,
+          randomImpl: () => 0.5,
+        },
+        fetchImpl: async (url) => {
+          if (url.includes('/connect/token')) {
+            return jsonResponse({ access_token: 'at-1', refresh_token: 'rt-2' });
+          }
+          return brokenBodyResponse;
+        },
+      },
+    );
+
+    // Gracefully reports stream error instead of silently ignoring it
+    expect(listErrRes.status).toBe(503);
+    expect((listErrRes.body as { error: string }).error).toContain('upstream error body unreadable: stream aborted');
+
+    // Persistent detail failure returns 503 instead of hollow summary-only 200
+    const detailFailRes = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/sync',
+        headers: {},
+        body: {
+          mode: 'lidl_plus',
+          country: 'RO',
+          refreshToken: 'rt-1',
+          knownIds: [],
+          page: 1,
+        },
+      },
+      {
+        retryPolicy: {
+          maxAttempts: 2,
+          baseDelayMs: 50,
+          jitterRatio: 0,
+          hysteresis: { failureThresholdToOpen: 2, successThresholdToClose: 2, cooldownMs: 500 },
+          sleepImpl: async (ms) => {
+            clock += ms;
+          },
+          nowImpl: () => clock,
+          randomImpl: () => 0.5,
+        },
+        fetchImpl: async (url) => {
+          if (url.includes('/connect/token')) {
+            return jsonResponse({ access_token: 'at-1', refresh_token: 'rt-2' });
+          }
+          if (url.includes('pageNumber=1')) {
+            return jsonResponse({
+              totalCount: 1,
+              size: 25,
+              tickets: [{ id: 'T-DOWN' }],
+            });
+          }
+          return new Response('Upstream overloaded', { status: 503 });
+        },
+      },
+    );
+
+    expect(detailFailRes.status).toBe(503);
+    expect((detailFailRes.body as { error: string }).error).toMatch(/Failed to fetch receipt details after retries/i);
   });
 });

@@ -9,6 +9,14 @@
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { handleLidlHeadlessLogin, handleLidlHeadlessMfa } from './authFlow.js';
+import {
+  executeWithRetryAndHysteresis,
+  HysteresisCircuitBreaker,
+  parseJsonBodySafe,
+  resolveRetryPolicy,
+  type HysteresisConfig,
+  type RetryPolicyConfig,
+} from './retryPolicy.js';
 
 export interface ProxyHttpRequest {
   method: string;
@@ -32,6 +40,9 @@ export interface HandlerConfig {
   accessKey?: string;
   timeoutMs?: number;
   fetchImpl?: ProxyFetchFn;
+  retryPolicy?: Partial<Omit<RetryPolicyConfig, 'hysteresis'>> & {
+    hysteresis?: Partial<HysteresisConfig>;
+  };
 }
 
 const LIDL_TOKEN_URL = 'https://accounts.lidl.com/connect/token';
@@ -117,6 +128,7 @@ export async function handleProxyRequest(
   const cors = buildCorsHeaders(origin, config.allowedOrigins);
   const timeoutMs = config.timeoutMs ?? 20_000;
   const fetchImpl = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const retryPolicy = resolveRetryPolicy(config.retryPolicy);
   const expectedKey = (config.accessKey ?? '').trim();
 
   if (req.method.toUpperCase() === 'OPTIONS') {
@@ -230,38 +242,55 @@ export async function handleProxyRequest(
       code_verifier: codeVerifier,
     });
 
-    const tokenRes = await boundedFetch(
-      fetchImpl,
-      LIDL_TOKEN_URL,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: LIDL_NATIVE_BASIC_AUTH,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: form.toString(),
-      },
-      timeoutMs,
+    const breaker = new HysteresisCircuitBreaker(retryPolicy.hysteresis);
+    const tokenOutcome = await executeWithRetryAndHysteresis(
+      () =>
+        boundedFetch(
+          fetchImpl,
+          LIDL_TOKEN_URL,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: LIDL_NATIVE_BASIC_AUTH,
+              'Content-Type': 'application/x-www-form-urlencoded',
+              Accept: 'application/json',
+              'User-Agent': 'LidlPlus/17.0.5 Android okhttp/4.12.0',
+            },
+            body: form.toString(),
+          },
+          timeoutMs,
+        ),
+      breaker,
+      retryPolicy,
+      'Lidl OAuth token exchange',
     );
 
-    if (!tokenRes.ok) {
+    if (!tokenOutcome.ok) {
       return {
-        status: 502,
+        status: tokenOutcome.retryable ? 503 : 502,
         headers: { ...cors, 'Content-Type': 'application/json' },
-        body: { error: `Lidl OAuth token exchange rejected with HTTP ${tokenRes.status}.` },
+        body: { error: tokenOutcome.error },
       };
     }
 
-    const tokenJson = (await tokenRes.json()) as {
+    const parsedToken = await parseJsonBodySafe<{
       refresh_token?: string;
       expires_in?: number;
-    };
+    }>(tokenOutcome.response, 'Lidl OAuth token exchange');
+    if (!parsedToken.ok) {
+      return {
+        status: 502,
+        headers: { ...cors, 'Content-Type': 'application/json' },
+        body: { error: parsedToken.error },
+      };
+    }
+
     return {
       status: 200,
       headers: { ...cors, 'Content-Type': 'application/json' },
       body: {
-        refreshToken: tokenJson.refresh_token ?? '',
-        expires_in: tokenJson.expires_in,
+        refreshToken: parsedToken.data.refresh_token ?? '',
+        expires_in: parsedToken.data.expires_in,
       },
     };
   }
@@ -296,7 +325,7 @@ export async function handleProxyRequest(
       return handleLidlPlusSync(
         fetchImpl,
         cors,
-        { country, languageCode, refreshToken, page, knownIds, timeoutMs },
+        { country, languageCode, refreshToken, page, knownIds, timeoutMs, retryPolicy },
       );
     }
 
@@ -311,7 +340,7 @@ export async function handleProxyRequest(
     return handleMlaCookieSync(
       fetchImpl,
       cors,
-      { country, languageCode, cookie, page, knownIds, timeoutMs },
+      { country, languageCode, cookie, page, knownIds, timeoutMs, retryPolicy },
     );
   }
 
@@ -332,50 +361,64 @@ async function handleLidlPlusSync(
     page: number;
     knownIds: Set<string>;
     timeoutMs: number;
+    retryPolicy: RetryPolicyConfig;
   },
 ): Promise<ProxyHttpResponse> {
-  // Step 1: Exchange refresh_token for short-lived access_token
-  const tokenRes = await boundedFetch(
-    fetchImpl,
-    LIDL_TOKEN_URL,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: LIDL_NATIVE_BASIC_AUTH,
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-        'User-Agent': 'LidlPlus/17.0.5 Android okhttp/4.12.0',
-      },
-      body: new URLSearchParams({
-        grant_type: 'refresh_token',
-        refresh_token: opts.refreshToken,
-      }).toString(),
-    },
-    opts.timeoutMs,
+  const breaker = new HysteresisCircuitBreaker(opts.retryPolicy.hysteresis);
+
+  // Step 1: Exchange refresh_token for short-lived access_token (with retry + backoff on 5xx/429)
+  const tokenOutcome = await executeWithRetryAndHysteresis(
+    () =>
+      boundedFetch(
+        fetchImpl,
+        LIDL_TOKEN_URL,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: LIDL_NATIVE_BASIC_AUTH,
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Accept: 'application/json',
+            'User-Agent': 'LidlPlus/17.0.5 Android okhttp/4.12.0',
+          },
+          body: new URLSearchParams({
+            grant_type: 'refresh_token',
+            refresh_token: opts.refreshToken,
+          }).toString(),
+        },
+        opts.timeoutMs,
+      ),
+    breaker,
+    opts.retryPolicy,
+    'Lidl Plus token refresh',
   );
 
-  if (!tokenRes.ok) {
-    let oauthReason = '';
-    try {
-      const errJson = (await tokenRes.json()) as { error?: string; error_description?: string };
-      oauthReason = errJson.error_description || errJson.error || '';
-    } catch {
-      // Ignore non-JSON body
-    }
+  if (!tokenOutcome.ok) {
+    const httpStatus = tokenOutcome.response?.status;
+    const isAuthRejection = httpStatus === 400 || httpStatus === 401 || httpStatus === 403;
     return {
-      status: 401,
+      status: isAuthRejection ? 401 : tokenOutcome.retryable ? 503 : 502,
       headers: { ...cors, 'Content-Type': 'application/json' },
       body: {
-        error: `Lidl Plus refresh_token rejected (HTTP ${tokenRes.status}${oauthReason ? `: ${oauthReason}` : ''}). Re-authenticate via PKCE login.`,
+        error: isAuthRejection
+          ? `${tokenOutcome.error}. Re-authenticate via PKCE login.`
+          : tokenOutcome.error,
       },
     };
   }
 
-  const tokenData = (await tokenRes.json()) as {
+  const parsedToken = await parseJsonBodySafe<{
     access_token?: string;
     refresh_token?: string;
-  };
-  const accessToken = tokenData.access_token;
+  }>(tokenOutcome.response, 'Lidl Plus token refresh');
+  if (!parsedToken.ok) {
+    return {
+      status: 502,
+      headers: { ...cors, 'Content-Type': 'application/json' },
+      body: { error: parsedToken.error },
+    };
+  }
+
+  const accessToken = parsedToken.data.access_token;
   if (!accessToken) {
     return {
       status: 502,
@@ -395,37 +438,45 @@ async function handleLidlPlusSync(
     'User-Agent': 'LidlPlus/17.0.5 Android okhttp/4.12.0',
   };
 
-  // Step 2: Fetch one page of receipt summaries
+  // Step 2: Fetch one page of receipt summaries (with retry + backoff + hysteresis)
   const listUrl = `https://tickets.lidlplus.com/api/v2/${opts.country}/tickets?pageNumber=${opts.page}&onlyFavorite=false`;
-  const listRes = await boundedFetch(fetchImpl, listUrl, { method: 'GET', headers: apiHeaders }, opts.timeoutMs);
-  if (!listRes.ok) {
-    let snippet = '';
-    try {
-      snippet = (await listRes.text()).replace(/\s+/g, ' ').trim().slice(0, 140);
-    } catch {
-      // Ignore body read error
-    }
+  const listOutcome = await executeWithRetryAndHysteresis(
+    () => boundedFetch(fetchImpl, listUrl, { method: 'GET', headers: apiHeaders }, opts.timeoutMs),
+    breaker,
+    opts.retryPolicy,
+    'Lidl Plus ticket list',
+  );
+
+  if (!listOutcome.ok) {
     return {
-      status: 502,
+      status: listOutcome.retryable ? 503 : 502,
       headers: { ...cors, 'Content-Type': 'application/json' },
-      body: {
-        error: `Lidl Plus ticket list returned HTTP ${listRes.status}${snippet ? ` (${snippet})` : ''}.`,
-      },
+      body: { error: listOutcome.error },
     };
   }
 
-  const listJson = (await listRes.json()) as {
+  const parsedList = await parseJsonBodySafe<{
     tickets?: Array<{ id?: string }>;
     records?: Array<{ id?: string }>;
     items?: Array<{ id?: string }>;
     totalCount?: number;
     size?: number;
-  };
+  }>(listOutcome.response, 'Lidl Plus ticket list');
+  if (!parsedList.ok) {
+    return {
+      status: 502,
+      headers: { ...cors, 'Content-Type': 'application/json' },
+      body: { error: parsedList.error },
+    };
+  }
+
+  const listJson = parsedList.data;
   const records = listJson.tickets ?? listJson.records ?? listJson.items ?? [];
   const totalCount = listJson.totalCount ?? records.length;
 
-  // Step 3: Fetch itemized details ONLY for unknown ticket IDs (bounded concurrency = 5)
+  // Step 3: Fetch itemized details ONLY for unknown ticket IDs with retry + backoff + hysteresis
   const tickets: Array<Record<string, unknown>> = [];
+  const failedDetails: Array<{ id: string; reason: string; circuitOpen: boolean }> = [];
   let hitKnown = false;
   const unknownRecords: Array<{ id: string; rec: Record<string, unknown> }> = [];
 
@@ -439,44 +490,138 @@ async function handleLidlPlusSync(
     unknownRecords.push({ id, rec: rec as Record<string, unknown> });
   }
 
-  const fetchSingleDetail = async (id: string, rec: Record<string, unknown>) => {
-    try {
-      const encodedId = encodeURIComponent(id);
-      const v3Url = `https://tickets.lidlplus.com/api/v3/${opts.country}/tickets/${encodedId}`;
-      let detailRes = await boundedFetch(
-        fetchImpl,
-        v3Url,
-        { method: 'GET', headers: apiHeaders },
-        opts.timeoutMs,
+  const fetchSingleDetail = async (
+    id: string,
+    rec: Record<string, unknown>,
+  ): Promise<
+    | { ok: true; ticket: Record<string, unknown> }
+    | { ok: false; id: string; reason: string; circuitOpen: boolean }
+  > => {
+    const encodedId = encodeURIComponent(id);
+    const v3Url = `https://tickets.lidlplus.com/api/v3/${opts.country}/tickets/${encodedId}`;
+    let outcome = await executeWithRetryAndHysteresis(
+      () => boundedFetch(fetchImpl, v3Url, { method: 'GET', headers: apiHeaders }, opts.timeoutMs),
+      breaker,
+      opts.retryPolicy,
+      `Lidl ticket v3 (${id})`,
+    );
+
+    // If v3 returns a non-retryable 404/405/410, fall back to v2 detail endpoint cleanly
+    if (
+      !outcome.ok &&
+      !outcome.retryable &&
+      outcome.response &&
+      (outcome.response.status === 404 ||
+        outcome.response.status === 405 ||
+        outcome.response.status === 410)
+    ) {
+      const v2Url = `https://tickets.lidlplus.com/api/v2/${opts.country}/tickets/${encodedId}`;
+      outcome = await executeWithRetryAndHysteresis(
+        () => boundedFetch(fetchImpl, v2Url, { method: 'GET', headers: apiHeaders }, opts.timeoutMs),
+        breaker,
+        opts.retryPolicy,
+        `Lidl ticket v2 (${id})`,
       );
-      if (!detailRes.ok) {
-        const v2Url = `https://tickets.lidlplus.com/api/v2/${opts.country}/tickets/${encodedId}`;
-        detailRes = await boundedFetch(
-          fetchImpl,
-          v2Url,
-          { method: 'GET', headers: apiHeaders },
-          opts.timeoutMs,
-        );
-      }
-      if (detailRes.ok) {
-        const detailJson = (await detailRes.json()) as Record<string, unknown>;
-        return { ...rec, ...detailJson, id };
-      }
-    } catch {
-      // Keep summary record if detail endpoint fails transiently so receipt is not silently lost
     }
-    return { ...rec, id };
+
+    if (!outcome.ok) {
+      return {
+        ok: false,
+        id,
+        reason: outcome.error,
+        circuitOpen: outcome.circuitOpen,
+      };
+    }
+
+    const parsedDetail = await parseJsonBodySafe<Record<string, unknown>>(
+      outcome.response,
+      `Lidl ticket (${id})`,
+    );
+    if (!parsedDetail.ok) {
+      return {
+        ok: false,
+        id,
+        reason: parsedDetail.error,
+        circuitOpen: false,
+      };
+    }
+
+    return { ok: true, ticket: { ...rec, ...parsedDetail.data, id } };
   };
 
-  const CONCURRENCY = 5;
-  for (let i = 0; i < unknownRecords.length; i += CONCURRENCY) {
-    const chunk = unknownRecords.slice(i, i + CONCURRENCY);
-    const resolved = await Promise.all(chunk.map((item) => fetchSingleDetail(item.id, item.rec)));
-    tickets.push(...resolved);
+  // Adaptive concurrency with hysteresis: 5 when closed, 1 probe at a time when half_open
+  let idx = 0;
+  while (idx < unknownRecords.length) {
+    const circuitState = breaker.getState(opts.retryPolicy.nowImpl());
+    if (circuitState === 'open') {
+      // Wait one cooldown window to transition to half_open probe; if still failing, stop cleanly
+      if (opts.retryPolicy.hysteresis.cooldownMs > 0) {
+        await opts.retryPolicy.sleepImpl(opts.retryPolicy.hysteresis.cooldownMs);
+      }
+      if (!breaker.canExecute(opts.retryPolicy.nowImpl())) {
+        for (let k = idx; k < unknownRecords.length; k += 1) {
+          failedDetails.push({
+            id: unknownRecords[k].id,
+            reason: 'Paused by circuit breaker after repeated Lidl upstream failures.',
+            circuitOpen: true,
+          });
+        }
+        break;
+      }
+    }
+
+    const activeState = breaker.getState(opts.retryPolicy.nowImpl());
+    const batchWidth = activeState === 'closed' ? 5 : 1;
+    const chunk = unknownRecords.slice(idx, idx + batchWidth);
+    idx += chunk.length;
+
+    const results = await Promise.all(chunk.map((item) => fetchSingleDetail(item.id, item.rec)));
+    let trippedOpenInChunk = false;
+    for (const res of results) {
+      if (res.ok) {
+        tickets.push(res.ticket);
+      } else {
+        failedDetails.push({ id: res.id, reason: res.reason, circuitOpen: res.circuitOpen });
+        if (res.circuitOpen) {
+          trippedOpenInChunk = true;
+        }
+      }
+    }
+
+    // If a half-open probe tripped the circuit back open, halt immediately (hysteresis guard)
+    if (trippedOpenInChunk && activeState === 'half_open') {
+      for (let k = idx; k < unknownRecords.length; k += 1) {
+        failedDetails.push({
+          id: unknownRecords[k].id,
+          reason: 'Circuit breaker remained open after probe failure.',
+          circuitOpen: true,
+        });
+      }
+      break;
+    }
+  }
+
+  // If every unknown ticket failed to fetch details, surface 503 explicitly instead of silent 0-ticket 200
+  if (unknownRecords.length > 0 && tickets.length === 0 && failedDetails.length > 0) {
+    return {
+      status: 503,
+      headers: { ...cors, 'Content-Type': 'application/json' },
+      body: {
+        error: `Failed to fetch receipt details after retries (${failedDetails[0].reason}). Tap Sync Receipts to retry.`,
+      },
+    };
+  }
+
+  const diagnostics: string[] = [];
+  if (failedDetails.length > 0) {
+    diagnostics.push(
+      `${failedDetails.length} receipt(s) could not be fetched due to temporary Lidl API errors (${failedDetails[0].reason}). Tap Sync Receipts again to retry the remaining receipts.`,
+    );
   }
 
   const pageSize = listJson.size ?? (records.length || 25);
-  const hasMore = !hitKnown && records.length > 0 && opts.page * pageSize < totalCount;
+  const hasMore =
+    failedDetails.length === 0 && !hitKnown && records.length > 0 && opts.page * pageSize < totalCount;
 
   return {
     status: 200,
@@ -487,8 +632,9 @@ async function handleLidlPlusSync(
       totalCount,
       hasMore,
       nextPage: hasMore ? opts.page + 1 : null,
-      refreshToken: tokenData.refresh_token ?? opts.refreshToken,
-      diagnostics: [],
+      refreshToken: parsedToken.data.refresh_token ?? opts.refreshToken,
+      diagnostics,
+      failedDetailCount: failedDetails.length,
     },
   };
 }
@@ -503,8 +649,10 @@ async function handleMlaCookieSync(
     page: number;
     knownIds: Set<string>;
     timeoutMs: number;
+    retryPolicy: RetryPolicyConfig;
   },
 ): Promise<ProxyHttpResponse> {
+  const breaker = new HysteresisCircuitBreaker(opts.retryPolicy.hysteresis);
   const domain = COUNTRY_DOMAIN_MAP[opts.country] ?? 'https://www.lidl.ro';
   const headers: Record<string, string> = {
     Accept: 'application/json, */*',
@@ -515,32 +663,48 @@ async function handleMlaCookieSync(
   };
 
   const listUrl = `${domain}/mre/api/v1/tickets?country=${opts.country}&page=${opts.page}`;
-  const listRes = await boundedFetch(fetchImpl, listUrl, { method: 'GET', headers }, opts.timeoutMs);
-  if (listRes.status === 401 || listRes.status === 403) {
+  const listOutcome = await executeWithRetryAndHysteresis(
+    () => boundedFetch(fetchImpl, listUrl, { method: 'GET', headers }, opts.timeoutMs),
+    breaker,
+    opts.retryPolicy,
+    'Lidl MLA /mre/api/v1/tickets',
+  );
+  if (!listOutcome.ok) {
+    const status = listOutcome.response?.status;
+    if (status === 401 || status === 403) {
+      return {
+        status: 401,
+        headers: { ...cors, 'Content-Type': 'application/json' },
+        body: { error: 'Lidl MLA web session cookie expired. Copy a fresh cookie from lidl.ro/mla/.' },
+      };
+    }
     return {
-      status: 401,
+      status: listOutcome.retryable ? 503 : 502,
       headers: { ...cors, 'Content-Type': 'application/json' },
-      body: { error: 'Lidl MLA web session cookie expired. Copy a fresh cookie from lidl.ro/mla/.' },
-    };
-  }
-  if (!listRes.ok) {
-    return {
-      status: 502,
-      headers: { ...cors, 'Content-Type': 'application/json' },
-      body: { error: `Lidl MLA /mre/api/v1/tickets returned HTTP ${listRes.status}.` },
+      body: { error: listOutcome.error },
     };
   }
 
-  const listJson = (await listRes.json()) as {
+  const parsedList = await parseJsonBodySafe<{
     items?: Array<Record<string, unknown>>;
     totalCount?: number;
     size?: number;
-  };
+  }>(listOutcome.response, 'Lidl MLA /mre/api/v1/tickets');
+  if (!parsedList.ok) {
+    return {
+      status: 502,
+      headers: { ...cors, 'Content-Type': 'application/json' },
+      body: { error: parsedList.error },
+    };
+  }
+
+  const listJson = parsedList.data;
   const items = listJson.items ?? [];
   const totalCount = listJson.totalCount ?? items.length;
   const pageSize = listJson.size ?? 10;
 
   const mlaItems: Array<{ summary: Record<string, unknown>; detail?: Record<string, unknown> }> = [];
+  const detailFailures: string[] = [];
   let nativeOnlyCount = 0;
   let hitKnown = false;
 
@@ -560,14 +724,29 @@ async function handleMlaCookieSync(
     }
 
     const detailUrl = `${domain}/mre/api/v1/tickets/${encodeURIComponent(id)}?country=${opts.country}&languageCode=${encodeURIComponent(opts.languageCode)}`;
-    const detailRes = await boundedFetch(fetchImpl, detailUrl, { method: 'GET', headers }, opts.timeoutMs);
-    if (detailRes.ok) {
-      const detail = (await detailRes.json()) as Record<string, unknown>;
-      if (detail.type === 0) nativeOnlyCount += 1;
-      mlaItems.push({ summary, detail });
-    } else {
-      mlaItems.push({ summary });
+    const detailOutcome = await executeWithRetryAndHysteresis(
+      () => boundedFetch(fetchImpl, detailUrl, { method: 'GET', headers }, opts.timeoutMs),
+      breaker,
+      opts.retryPolicy,
+      `Lidl MLA ticket (${id})`,
+    );
+    if (!detailOutcome.ok) {
+      detailFailures.push(detailOutcome.error);
+      if (detailOutcome.circuitOpen) break;
+      continue;
     }
+
+    const parsedDetail = await parseJsonBodySafe<Record<string, unknown>>(
+      detailOutcome.response,
+      `Lidl MLA ticket (${id})`,
+    );
+    if (!parsedDetail.ok) {
+      detailFailures.push(parsedDetail.error);
+      continue;
+    }
+
+    if (parsedDetail.data.type === 0) nativeOnlyCount += 1;
+    mlaItems.push({ summary, detail: parsedDetail.data });
   }
 
   const diagnostics: string[] = [];
@@ -576,8 +755,14 @@ async function handleMlaCookieSync(
       `Lidl ${opts.country} web portal (/mre/api/v1/tickets) marks ${nativeOnlyCount} receipt(s) as NATIVE-only (isHtml=false) without line items. Switch to Lidl Plus Mobile Token mode for itemized pantry depletion forecasting.`,
     );
   }
+  if (detailFailures.length > 0) {
+    diagnostics.push(
+      `${detailFailures.length} MLA receipt detail(s) failed after retries (${detailFailures[0]}). Tap Sync Receipts again to retry.`,
+    );
+  }
 
-  const hasMore = !hitKnown && items.length > 0 && opts.page * pageSize < totalCount;
+  const hasMore =
+    detailFailures.length === 0 && !hitKnown && items.length > 0 && opts.page * pageSize < totalCount;
   return {
     status: 200,
     headers: { ...cors, 'Content-Type': 'application/json' },
