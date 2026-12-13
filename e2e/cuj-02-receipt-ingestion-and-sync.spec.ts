@@ -148,7 +148,7 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     await page.getByTestId('tab-sync').click();
 
     // Non-technical defaults: Advanced settings start collapsed
-    await expect(page.getByTestId('advanced-sync-details')).not.toHaveAttribute('open', '');
+    await expect(page.getByTestId('advanced-sync-details')).toHaveAttribute('data-open', 'false');
     await page.getByTestId('advanced-sync-toggle').click();
 
     await page.getByTestId('proxy-url-input').fill(MOCK_PROXY);
@@ -295,7 +295,7 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     await page.getByTestId('tab-sync').click();
 
     // Non-technical phone flow: Email + Password -> 2FA -> Auto-Sync (never opens Advanced!)
-    await expect(page.getByTestId('advanced-sync-details')).not.toHaveAttribute('open', '');
+    await expect(page.getByTestId('advanced-sync-details')).toHaveAttribute('data-open', 'false');
     await page.getByTestId('lidl-email-input').fill('alex@example.com');
     await page.getByTestId('lidl-password-input').fill('my-password-123');
     await page.getByTestId('lidl-login-btn').click();
@@ -331,14 +331,15 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     );
     expect(afterDisconnect).toBeNull();
 
-    // CAPTCHA fail-closed fallback -> shows plain-English banner & expands manual setup on tap
+    // CAPTCHA fail-closed fallback -> shows plain-English banner, expands & scrolls manual setup into view!
     triggerCaptchaBlock = true;
     await page.getByTestId('lidl-email-input').fill('alex@example.com');
     await page.getByTestId('lidl-password-input').fill('my-password-123');
     await page.getByTestId('lidl-login-btn').click();
     await expect(page.getByTestId('captcha-fallback-banner')).toBeVisible();
     await page.getByTestId('open-manual-fallback-btn').click();
-    await expect(page.getByTestId('advanced-sync-details')).toHaveAttribute('open', '');
+    await expect(page.getByTestId('advanced-sync-details')).toHaveAttribute('data-open', 'true');
+    await expect(page.getByTestId('generate-pkce-btn')).toBeInViewport();
 
     // Household #pair= fragment handoff connects device and strips URL hash immediately
     const pairFragment = buildPairingFragment('paired-phone-token-99', 'RO');

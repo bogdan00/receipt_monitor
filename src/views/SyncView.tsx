@@ -119,6 +119,18 @@ export function SyncView({
   const authInFlightRef = useRef(false);
   const importInFlightRef = useRef(false);
   const manualInFlightRef = useRef(false);
+  const advancedSectionRef = useRef<HTMLElement | null>(null);
+  const manualFallbackRef = useRef<HTMLDivElement | null>(null);
+
+  const handleOpenManualFallback = () => {
+    setAdvancedOpen(true);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        const target = manualFallbackRef.current ?? advancedSectionRef.current;
+        target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+  };
 
   const statusBadge = classifySyncStatus(syncCheckpoint.status, isSyncBusy);
   const isConnectedLidlPlus = syncMode === 'lidl_plus' && refreshToken.trim().length > 0;
@@ -577,7 +589,7 @@ export function SyncView({
             <button
               type="button"
               className="btn-subtle"
-              onClick={() => setAdvancedOpen(true)}
+              onClick={handleOpenManualFallback}
               data-testid="open-manual-fallback-btn"
             >
               Open Manual / Desktop Sign-In
@@ -731,184 +743,198 @@ export function SyncView({
       </section>
 
       {/* Section 4: Collapsed Advanced & Developer Settings */}
-      <details
+      <section
+        ref={advancedSectionRef}
         className="card"
-        open={advancedOpen}
-        onToggle={(e) => setAdvancedOpen((e.currentTarget as HTMLDetailsElement).open)}
+        data-open={advancedOpen ? 'true' : 'false'}
         data-testid="advanced-sync-details"
       >
-        <summary
-          className="section-title"
-          style={{ cursor: 'pointer', listStylePosition: 'inside' }}
+        <button
+          type="button"
+          className="row-between"
+          aria-expanded={advancedOpen}
+          style={{
+            width: '100%',
+            border: 'none',
+            background: 'transparent',
+            padding: 0,
+            justifyContent: 'space-between',
+          }}
+          onClick={() => setAdvancedOpen((prev) => !prev)}
           data-testid="advanced-sync-toggle"
         >
-          Advanced &amp; Manual Setup
-        </summary>
+          <span className="section-title">Advanced &amp; Manual Setup</span>
+          <span className="muted-text" aria-hidden="true">
+            {advancedOpen ? 'Hide ▲' : 'Show ▼'}
+          </span>
+        </button>
 
-        <div className="card-stack" style={{ marginTop: 12 }}>
-          <p className="muted-text">
-            Optional settings for custom Cloud Function URLs, proxy access key overrides, manual
-            OAuth PKCE sign-in, Lidl RO web cookies, or pasting raw receipt JSON/HTML.
-          </p>
+        {advancedOpen && (
+          <div className="card-stack" style={{ marginTop: 12 }}>
+            <p className="muted-text">
+              Optional settings for custom Cloud Function URLs, proxy access key overrides, manual
+              OAuth PKCE sign-in, Lidl RO web cookies, or pasting raw receipt JSON/HTML.
+            </p>
 
-          <div className="field-group">
-            <label className="field-label" htmlFor="proxy-url-input">
-              GCP Cloud Function URL
-            </label>
-            <input
-              id="proxy-url-input"
-              type="url"
-              placeholder="https://europe-west1-project.cloudfunctions.net/lidlReceiptProxy"
-              value={proxyUrl}
-              onChange={(e) => onProxyUrlChange(e.target.value)}
-              data-testid="proxy-url-input"
-            />
-          </div>
-
-          <div className="field-group">
-            <label className="field-label" htmlFor="proxy-access-key-input">
-              Proxy Access Key{' '}
-              {hasBundledAccessKey ? '(pre-configured — override optional)' : '(optional)'}
-            </label>
-            <input
-              id="proxy-access-key-input"
-              type="password"
-              autoComplete="off"
-              placeholder={
-                hasBundledAccessKey
-                  ? 'Using built-in obfuscated key (enter to override)'
-                  : 'Enter household proxy key if enabled on GCP'
-              }
-              value={proxyAccessKey}
-              onChange={(e) => onProxyAccessKeyChange(e.target.value)}
-              data-testid="proxy-access-key-input"
-            />
-          </div>
-
-          <div className="field-group">
-            <label className="field-label" htmlFor="sync-mode-select">
-              API Mode
-            </label>
-            <select
-              id="sync-mode-select"
-              value={syncMode}
-              onChange={(e) => onSyncModeChange(e.target.value as LidlSyncMode)}
-              data-testid="sync-mode-select"
-            >
-              <option value="lidl_plus">Lidl Plus Token (Itemized RO)</option>
-              <option value="mla_cookie">Lidl RO MLA Web Cookie</option>
-            </select>
-          </div>
-
-          {syncMode === 'lidl_plus' ? (
-            <div className="card-stack">
-              <div className="field-group">
-                <label className="field-label" htmlFor="refresh-token-input">
-                  Manual Lidl Plus Refresh Token
-                </label>
-                <input
-                  id="refresh-token-input"
-                  type="password"
-                  placeholder="Paste 30-day refresh_token directly"
-                  value={refreshToken}
-                  onChange={(e) => onRefreshTokenChange(e.target.value)}
-                  data-testid="refresh-token-input"
-                />
-              </div>
-
-              <div className="banner banner-info">
-                <strong>Desktop OAuth PKCE Sign-In (Fallback)</strong>
-                <span>
-                  On a computer: 1) Generate a login link → 2) Sign in on{' '}
-                  <code>accounts.lidl.com</code> → 3) Copy the{' '}
-                  <code>com.lidlplus.app://callback?code=...</code> URL from DevTools Network tab
-                  and paste it here, then tap <strong>Pair Another Phone</strong>.
-                </span>
-                <div className="row-between">
-                  <button
-                    type="button"
-                    className="btn-subtle"
-                    onClick={() => void handleStartPkce()}
-                    data-testid="generate-pkce-btn"
-                  >
-                    Generate Login Link
-                  </button>
-                  {pkceAuthUrl && (
-                    <a
-                      href={pkceAuthUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="pill pill-info"
-                      data-testid="pkce-auth-link"
-                    >
-                      Open accounts.lidl.com ↗
-                    </a>
-                  )}
-                </div>
-                {pkceAuthUrl && (
-                  <div className="card-stack" style={{ marginTop: 8 }}>
-                    <input
-                      type="text"
-                      placeholder="Paste com.lidlplus.app://callback?code=..."
-                      value={callbackInput}
-                      onChange={(e) => setCallbackInput(e.target.value)}
-                      data-testid="pkce-callback-input"
-                    />
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      disabled={exchangingPkce || !callbackInput.trim()}
-                      onClick={() => void handleExchangePkce()}
-                      data-testid="exchange-pkce-btn"
-                    >
-                      {exchangingPkce ? 'Connecting…' : 'Exchange Code & Connect'}
-                    </button>
-                  </div>
-                )}
-                {pkceFeedback && <span data-testid="pkce-feedback">{pkceFeedback}</span>}
-              </div>
-            </div>
-          ) : (
             <div className="field-group">
-              <label className="field-label" htmlFor="mla-cookie-input">
-                www.lidl.ro Session Cookie Header (kept in memory only)
+              <label className="field-label" htmlFor="proxy-url-input">
+                GCP Cloud Function URL
               </label>
-              <textarea
-                id="mla-cookie-input"
-                rows={3}
-                placeholder="Paste Cookie header from lidl.ro/mla/ (authToken=...; ldi-user-context=...)"
-                value={mlaCookie}
-                onChange={(e) => onMlaCookieChange(e.target.value)}
-                data-testid="mla-cookie-input"
+              <input
+                id="proxy-url-input"
+                type="url"
+                placeholder="https://europe-west1-project.cloudfunctions.net/lidlReceiptProxy"
+                value={proxyUrl}
+                onChange={(e) => onProxyUrlChange(e.target.value)}
+                data-testid="proxy-url-input"
               />
             </div>
-          )}
 
-          <div className="field-group">
-            <label className="field-label" htmlFor="import-json-textarea">
-              Paste Raw Receipt JSON / HTML
-            </label>
-            <textarea
-              id="import-json-textarea"
-              rows={3}
-              aria-label="Paste receipt JSON or HTML"
-              placeholder='[{"id":"...","itemsLine":[{"name":"PILOS LAPTE 3.5% 1L","quantity":2,"currentUnitPrice":6.69}]}]'
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
-              data-testid="import-json-textarea"
-            />
-            <button
-              type="button"
-              className="btn-subtle"
-              disabled={!importText.trim()}
-              onClick={() => void handleImportSubmit()}
-              data-testid="import-json-btn"
-            >
-              Import Pasted JSON / HTML
-            </button>
+            <div className="field-group">
+              <label className="field-label" htmlFor="proxy-access-key-input">
+                Proxy Access Key{' '}
+                {hasBundledAccessKey ? '(pre-configured — override optional)' : '(optional)'}
+              </label>
+              <input
+                id="proxy-access-key-input"
+                type="password"
+                autoComplete="off"
+                placeholder={
+                  hasBundledAccessKey
+                    ? 'Using built-in obfuscated key (enter to override)'
+                    : 'Enter household proxy key if enabled on GCP'
+                }
+                value={proxyAccessKey}
+                onChange={(e) => onProxyAccessKeyChange(e.target.value)}
+                data-testid="proxy-access-key-input"
+              />
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="sync-mode-select">
+                API Mode
+              </label>
+              <select
+                id="sync-mode-select"
+                value={syncMode}
+                onChange={(e) => onSyncModeChange(e.target.value as LidlSyncMode)}
+                data-testid="sync-mode-select"
+              >
+                <option value="lidl_plus">Lidl Plus Token (Itemized RO)</option>
+                <option value="mla_cookie">Lidl RO MLA Web Cookie</option>
+              </select>
+            </div>
+
+            {syncMode === 'lidl_plus' ? (
+              <div className="card-stack" ref={manualFallbackRef}>
+                <div className="field-group">
+                  <label className="field-label" htmlFor="refresh-token-input">
+                    Manual Lidl Plus Refresh Token
+                  </label>
+                  <input
+                    id="refresh-token-input"
+                    type="password"
+                    placeholder="Paste 30-day refresh_token directly"
+                    value={refreshToken}
+                    onChange={(e) => onRefreshTokenChange(e.target.value)}
+                    data-testid="refresh-token-input"
+                  />
+                </div>
+
+                <div className="banner banner-info">
+                  <strong>Desktop OAuth PKCE Sign-In (Fallback)</strong>
+                  <span>
+                    On a computer: 1) Generate a login link → 2) Sign in on{' '}
+                    <code>accounts.lidl.com</code> → 3) Copy the{' '}
+                    <code>com.lidlplus.app://callback?code=...</code> URL from DevTools Network tab
+                    and paste it here, then tap <strong>Pair Another Phone</strong>.
+                  </span>
+                  <div className="row-between">
+                    <button
+                      type="button"
+                      className="btn-subtle"
+                      onClick={() => void handleStartPkce()}
+                      data-testid="generate-pkce-btn"
+                    >
+                      Generate Login Link
+                    </button>
+                    {pkceAuthUrl && (
+                      <a
+                        href={pkceAuthUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="pill pill-info"
+                        data-testid="pkce-auth-link"
+                      >
+                        Open accounts.lidl.com ↗
+                      </a>
+                    )}
+                  </div>
+                  {pkceAuthUrl && (
+                    <div className="card-stack" style={{ marginTop: 8 }}>
+                      <input
+                        type="text"
+                        placeholder="Paste com.lidlplus.app://callback?code=..."
+                        value={callbackInput}
+                        onChange={(e) => setCallbackInput(e.target.value)}
+                        data-testid="pkce-callback-input"
+                      />
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={exchangingPkce || !callbackInput.trim()}
+                        onClick={() => void handleExchangePkce()}
+                        data-testid="exchange-pkce-btn"
+                      >
+                        {exchangingPkce ? 'Connecting…' : 'Exchange Code & Connect'}
+                      </button>
+                    </div>
+                  )}
+                  {pkceFeedback && <span data-testid="pkce-feedback">{pkceFeedback}</span>}
+                </div>
+              </div>
+            ) : (
+              <div className="field-group" ref={manualFallbackRef}>
+                <label className="field-label" htmlFor="mla-cookie-input">
+                  www.lidl.ro Session Cookie Header (kept in memory only)
+                </label>
+                <textarea
+                  id="mla-cookie-input"
+                  rows={3}
+                  placeholder="Paste Cookie header from lidl.ro/mla/ (authToken=...; ldi-user-context=...)"
+                  value={mlaCookie}
+                  onChange={(e) => onMlaCookieChange(e.target.value)}
+                  data-testid="mla-cookie-input"
+                />
+              </div>
+            )}
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="import-json-textarea">
+                Paste Raw Receipt JSON / HTML
+              </label>
+              <textarea
+                id="import-json-textarea"
+                rows={3}
+                aria-label="Paste receipt JSON or HTML"
+                placeholder='[{"id":"...","itemsLine":[{"name":"PILOS LAPTE 3.5% 1L","quantity":2,"currentUnitPrice":6.69}]}]'
+                value={importText}
+                onChange={(e) => setImportText(e.target.value)}
+                data-testid="import-json-textarea"
+              />
+              <button
+                type="button"
+                className="btn-subtle"
+                disabled={!importText.trim()}
+                onClick={() => void handleImportSubmit()}
+                data-testid="import-json-btn"
+              >
+                Import Pasted JSON / HTML
+              </button>
+            </div>
           </div>
-        </div>
-      </details>
+        )}
+      </section>
     </div>
   );
 }
