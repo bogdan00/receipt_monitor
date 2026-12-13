@@ -295,6 +295,10 @@ describe('Repository E2E, CUJ, ADR & systemic guardrail invariants', () => {
     expect(ciYml).toContain('deploy-pages');
     // GitHub Actions rejects `secrets.*` inside job/step `if:` expressions
     expect(ciYml).not.toMatch(/^\s*if:.*\bsecrets\./m);
+    // Forbid deprecated Node 20 GitHub Action majors & enforce security audit + Dependabot
+    expect(ciYml).not.toMatch(/actions\/(?:checkout|setup-node|upload-artifact)@v[1-4]\b/);
+    expect(ciYml).toContain('npm audit');
+    expect(fs.existsSync(path.join(REPO_ROOT, '.github/dependabot.yml'))).toBe(true);
 
     // Local-to-CI subpath parity: Vite and Playwright must share the same production subpath
     const viteCfg = fs.readFileSync(path.join(REPO_ROOT, 'vite.config.ts'), 'utf8');

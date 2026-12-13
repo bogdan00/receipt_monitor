@@ -9,9 +9,12 @@
     "start": "functions-framework --target=lidlReceiptProxy --source=dist/index.js"
   },
   "dependencies": {
-    "@google-cloud/functions-framework": "^3.4.5"
+    "@google-cloud/functions-framework": "^5.0.5"
   },
   "devDependencies": {
-    "typescript": "^5.7.3"
+    "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
   }
 }

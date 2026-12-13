@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
-import { encodeObfuscatedKey } from './src/utils/keyObfuscation';
+import { encodeObfuscatedKey } from './src/utils/keyObfuscation.ts';
 
 const VIRTUAL_PROXY_KEY_ID = 'virtual:proxy-key';
 const RESOLVED_VIRTUAL_PROXY_KEY_ID = `\0${VIRTUAL_PROXY_KEY_ID}`;
