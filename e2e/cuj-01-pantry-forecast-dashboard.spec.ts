@@ -49,75 +49,83 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await expect(page.getByTestId('pantry-dashboard')).toBeVisible();
   });
 
-  test('hides seasonal/inactive staples by configurable cutoff, updates live in place, persists across reload, and restores via Pin', async ({
+  test('sorts overdue staples ascending, caps overdue at configurable limit (default 90d), persists across reload, and restores via Pin', async ({
     page,
   }) => {
     await page.goto('./');
 
-    // Import two older seasonal strawberry receipts (140d & 133d ago) via Advanced JSON import
+    // Import 3 recurring staples:
+    // - Freshly overdue milk (bought 12d & 7d ago -> 2d overdue -> FIRST)
+    // - Older overdue bread (bought 45d & 40d ago -> 35d overdue -> SECOND)
+    // - Seasonal strawberries (bought 140d & 133d ago -> 126d overdue > 90d -> INACTIVE)
     const dayMs = 86_400_000;
     const now = Date.now();
+    const makeTicket = (id: string, daysAgo: number, name: string, ean: string) => ({
+      id,
+      date: new Date(now - daysAgo * dayMs).toISOString(),
+      storeCode: 'Lidl RO',
+      totalAmount: 14.99,
+      itemsLine: [
+        {
+          name,
+          codeInput: ean,
+          quantity: '1',
+          isWeight: false,
+          currentUnitPrice: '14,99',
+          originalAmount: '14,99',
+        },
+      ],
+    });
     const seasonalJson = JSON.stringify([
-      {
-        id: 'SEASONAL-1',
-        date: new Date(now - 140 * dayMs).toISOString(),
-        storeCode: 'Lidl RO',
-        totalAmount: 14.99,
-        itemsLine: [
-          {
-            name: 'CAPSUNI PROASPETE 500G',
-            codeInput: '20099901',
-            quantity: '1',
-            isWeight: false,
-            currentUnitPrice: '14,99',
-            originalAmount: '14,99',
-          },
-        ],
-      },
-      {
-        id: 'SEASONAL-2',
-        date: new Date(now - 133 * dayMs).toISOString(),
-        storeCode: 'Lidl RO',
-        totalAmount: 14.99,
-        itemsLine: [
-          {
-            name: 'CAPSUNI PROASPETE 500G',
-            codeInput: '20099901',
-            quantity: '1',
-            isWeight: false,
-            currentUnitPrice: '14,99',
-            originalAmount: '14,99',
-          },
-        ],
-      },
+      makeTicket('SEASONAL-1', 140, 'CAPSUNI PROASPETE 500G', '20099901'),
+      makeTicket('SEASONAL-2', 133, 'CAPSUNI PROASPETE 500G', '20099901'),
+      makeTicket('BREAD-1', 45, 'PAINE RUSTICA 500G', '20099902'),
+      makeTicket('BREAD-2', 40, 'PAINE RUSTICA 500G', '20099902'),
+      makeTicket('MILK-1', 12, 'LAPTE PROASPAT 1L', '20099903'),
+      makeTicket('MILK-2', 7, 'LAPTE PROASPAT 1L', '20099903'),
     ]);
 
     await page.getByTestId('tab-sync').click();
     await page.getByTestId('advanced-sync-toggle').click();
     await page.getByTestId('import-json-textarea').fill(seasonalJson);
     await page.getByTestId('import-json-btn').click();
-    await expect(page.getByTestId('import-feedback')).toContainText(/Imported 2 new receipt/i);
+    await expect(page.getByTestId('import-feedback')).toContainText(/Imported 6 new receipt/i);
 
-    // Default 90d cutoff: seasonal strawberries are hidden from Shopping List and Pantry All
+    // Default 90d cutoff: milk (2d overdue) appears BEFORE bread (35d overdue); strawberries (126d overdue) hidden!
     await page.getByTestId('tab-shop').click();
     await expect(page.getByTestId('inactive-cutoff-select')).toHaveValue('90');
     await expect(page.getByTestId('shopping-row-ean:20099901')).toHaveCount(0);
     await expect(page.getByTestId('shopping-inactive-note')).toContainText(/1 older or seasonal/i);
 
-    // Live in-place switch to "Never hide (0)" brings strawberries straight onto Shopping List
+    const shopRowIds = await page
+      .locator('[data-testid^="shopping-row-"]')
+      .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+    expect(shopRowIds).toEqual(['shopping-row-ean:20099903', 'shopping-row-ean:20099902']);
+
+    // Live in-place switch to "No limit (0)" brings strawberries straight onto Shopping List at the bottom
     await page.getByTestId('inactive-cutoff-select').selectOption('0');
     await expect(page.getByTestId('shopping-row-ean:20099901')).toBeVisible();
+    const shopRowIdsAll = await page
+      .locator('[data-testid^="shopping-row-"]')
+      .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+    expect(shopRowIdsAll).toEqual([
+      'shopping-row-ean:20099903',
+      'shopping-row-ean:20099902',
+      'shopping-row-ean:20099901',
+    ]);
 
-    // Switch to 60 days, verify live hide AND persistence across reload
-    await page.getByTestId('inactive-cutoff-select').selectOption('60');
+    // Switch to 30 days: hides both 35d bread and 126d strawberries, leaving only 2d milk; persists across reload
+    await page.getByTestId('inactive-cutoff-select').selectOption('30');
     await expect(page.getByTestId('shopping-row-ean:20099901')).toHaveCount(0);
+    await expect(page.getByTestId('shopping-row-ean:20099902')).toHaveCount(0);
+    await expect(page.getByTestId('shopping-row-ean:20099903')).toBeVisible();
 
     await page.reload();
     await page.getByTestId('tab-shop').click();
-    await expect(page.getByTestId('inactive-cutoff-select')).toHaveValue('60');
+    await expect(page.getByTestId('inactive-cutoff-select')).toHaveValue('30');
     await expect(page.getByTestId('shopping-row-ean:20099901')).toHaveCount(0);
 
-    // Pantry Inactive chip shows the seasonal staple; pinning restores it to active alerts immediately
+    // Pantry Inactive chip shows the hidden staples; pinning strawberries restores it to active alerts immediately
     await page.getByTestId('tab-pantry').click();
     await expect(page.getByTestId('product-card-ean:20099901')).toHaveCount(0);
     await page.getByTestId('filter-inactive').click();

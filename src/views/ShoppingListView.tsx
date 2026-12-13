@@ -17,12 +17,12 @@ export interface ShoppingListViewProps {
 }
 
 const INACTIVE_CUTOFF_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
-  { value: 30, label: '30 days without buying' },
-  { value: 60, label: '60 days without buying' },
-  { value: 90, label: '90 days without buying (Default)' },
-  { value: 180, label: '6 months without buying' },
-  { value: 365, label: '1 year without buying' },
-  { value: 0, label: 'Never hide (show all overdue)' },
+  { value: 30, label: 'Max 30 days overdue' },
+  { value: 60, label: 'Max 60 days overdue' },
+  { value: 90, label: 'Max 90 days overdue (Default)' },
+  { value: 180, label: 'Max 180 days overdue' },
+  { value: 365, label: 'Max 365 days overdue' },
+  { value: 0, label: 'No limit (show all overdue)' },
 ];
 
 export function ShoppingListView({
@@ -106,7 +106,7 @@ export function ShoppingListView({
 
         <div className="field-group">
           <label className="field-label" htmlFor="inactive-cutoff-select">
-            Hide Inactive / Seasonal Items After
+            Max Overdue Limit (Hide Older as Inactive)
           </label>
           <select
             id="inactive-cutoff-select"

@@ -186,3 +186,23 @@ export function isInactiveUrgency(urgency: DepletionUrgency | undefined): boolea
       return assertNever(resolved, false);
   }
 }
+
+/**
+ * Exhaustively determines whether ties within an urgency group should sort by
+ * daysRemaining descending (i.e. overdue days ascending: 0d, 1d, 2d…).
+ */
+export function isOverdueSortedAscending(urgency: DepletionUrgency | undefined): boolean {
+  const resolved: DepletionUrgency = urgency ?? 'insufficient_data';
+  switch (resolved) {
+    case 'overdue':
+    case 'inactive':
+      return true;
+    case 'out_soon':
+    case 'running_low':
+    case 'stocked':
+    case 'insufficient_data':
+      return false;
+    default:
+      return assertNever(resolved, false);
+  }
+}

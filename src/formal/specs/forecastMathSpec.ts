@@ -10,7 +10,7 @@ export const STOCK2_VAR = E.intVar('stock2');
 export const CONSUMED_VAR = E.intVar('consumed');
 export const HORIZON_VAR = E.intVar('horizon');
 export const CUTOFF_VAR = E.intVar('cutoff');
-export const INTERVAL_VAR = E.intVar('interval');
+export const OVERDUE_DAYS_VAR = E.intVar('overdueDays');
 
 /**
  * Non-negative remaining stock expression: max(0, stock - consumed).
@@ -25,8 +25,8 @@ export const REMAINING_STOCK_2_IR: IntExpr = E.max(E.int(0), E.sub(STOCK2_VAR, C
 export const CLAMPED_HORIZON_IR: IntExpr = E.clamp(HORIZON_VAR, E.int(1), E.int(14));
 
 /**
- * Inactive / seasonal cutoff clamping:
- * <= 0 disables dormancy aging (0); positive values clamp to [14, 365] days.
+ * Max overdue cutoff clamping:
+ * <= 0 disables aging (0); positive values clamp to [14, 365] days.
  */
 export const CLAMPED_INACTIVE_CUTOFF_IR: IntExpr = E.iteInt(
   E.le(CUTOFF_VAR, E.int(0)),
@@ -35,17 +35,12 @@ export const CLAMPED_INACTIVE_CUTOFF_IR: IntExpr = E.iteInt(
 );
 
 /**
- * Effective dormancy threshold in days: max(clampedCutoff, 4 * interval)
- * (expressed with linear integer addition to remain in decidable QF_LIA).
+ * Dormancy predicate for an unpinned overdue staple:
+ * dormant iff clampedCutoff > 0 AND overdueDays > clampedCutoff.
  */
-const FOUR_X_INTERVAL_IR: IntExpr = E.add(
-  E.add(INTERVAL_VAR, INTERVAL_VAR),
-  E.add(INTERVAL_VAR, INTERVAL_VAR),
-);
-
-export const DORMANCY_THRESHOLD_IR: IntExpr = E.max(
-  CLAMPED_INACTIVE_CUTOFF_IR,
-  FOUR_X_INTERVAL_IR,
+export const IS_DORMANT_IR: BoolExpr = E.and(
+  E.gt(CLAMPED_INACTIVE_CUTOFF_IR, E.int(0)),
+  E.gt(OVERDUE_DAYS_VAR, CLAMPED_INACTIVE_CUTOFF_IR),
 );
 
 /**
@@ -83,10 +78,13 @@ export const INACTIVE_CUTOFF_BOUNDS_PROP: BoolExpr = E.or(
 );
 
 /**
- * Safety property 5: For any enabled cutoff > 0 and interval >= 0,
- * the dormancy threshold is always >= clampedCutoff AND >= 4 * interval.
+ * Safety property 5: When cutoff > 0 and overdueDays >= 0, any non-dormant (active) overdue staple
+ * strictly satisfies overdueDays <= clampedCutoff AND overdueDays <= 365.
  */
-export const DORMANCY_THRESHOLD_SOUNDNESS_PROP: BoolExpr = E.and(
-  E.ge(DORMANCY_THRESHOLD_IR, CLAMPED_INACTIVE_CUTOFF_IR),
-  E.ge(DORMANCY_THRESHOLD_IR, FOUR_X_INTERVAL_IR),
+export const ACTIVE_OVERDUE_BOUND_PROP: BoolExpr = E.implies(
+  E.not(IS_DORMANT_IR),
+  E.and(
+    E.le(OVERDUE_DAYS_VAR, CLAMPED_INACTIVE_CUTOFF_IR),
+    E.le(OVERDUE_DAYS_VAR, E.int(365)),
+  ),
 );

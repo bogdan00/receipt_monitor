@@ -116,39 +116,63 @@ describe('Pantry Depletion Forecasting Engine', () => {
     expect(f.predictedRunoutDate).toBeNull();
   });
 
-  it('ages long-unpurchased recurring staples into inactive according to configurable cutoff, respecting 4x interval floor and overrides', () => {
-    // Summer strawberries bought every 7 days, last bought 130 days ago (4 * 7 = 28d < 90d cutoff -> inactive at 90d)
+  it('sorts overdue staples by overdue days ascending and caps active overdue items at max cutoffDays (default 90d)', () => {
+    // Milk: bought every 5d, last bought 7d ago -> 2d overdue (should appear FIRST!)
+    const milkReceipts = [
+      makeMilkReceipt('M1', 17, 1, '20090010', 'LAPTE ZILNIC 1L'),
+      makeMilkReceipt('M2', 12, 1, '20090010', 'LAPTE ZILNIC 1L'),
+      makeMilkReceipt('M3', 7, 1, '20090010', 'LAPTE ZILNIC 1L'),
+    ];
+    // Olive oil: bought every 45d, last bought 100d ago -> 55d overdue (<= 90d -> stays overdue, sorted SECOND)
+    const oliveOilReceipts = [
+      makeMilkReceipt('O1', 190, 1, '20090002', 'ULEI MASLINE 1L'),
+      makeMilkReceipt('O2', 145, 1, '20090002', 'ULEI MASLINE 1L'),
+      makeMilkReceipt('O3', 100, 1, '20090002', 'ULEI MASLINE 1L'),
+    ];
+    // Summer strawberries: bought every 7d, last bought 130d ago -> 123d overdue (> 90d -> inactive!)
     const seasonalReceipts = [
       makeMilkReceipt('S1', 144, 1, '20090001', 'CAPSUNI PROASPETE 500G'),
       makeMilkReceipt('S2', 137, 1, '20090001', 'CAPSUNI PROASPETE 500G'),
       makeMilkReceipt('S3', 130, 1, '20090001', 'CAPSUNI PROASPETE 500G'),
     ];
-    // Slow-cadence olive oil bought every 45 days, last bought 100 days ago (4 * 45 = 180d > 100d -> stays overdue!)
-    const slowReceipts = [
-      makeMilkReceipt('O1', 190, 1, '20090002', 'ULEI MASLINE 1L'),
-      makeMilkReceipt('O2', 145, 1, '20090002', 'ULEI MASLINE 1L'),
-      makeMilkReceipt('O3', 100, 1, '20090002', 'ULEI MASLINE 1L'),
-    ];
-    const allReceipts = [...seasonalReceipts, ...slowReceipts];
+    const allReceipts = [...seasonalReceipts, ...oliveOilReceipts, ...milkReceipts];
 
-    // Default 90d cutoff: strawberries become inactive, slow olive oil stays overdue (100d <= 180d)
+    // Default 90d max overdue limit:
+    // - Milk (2d overdue) comes BEFORE Olive oil (55d overdue) [overdue ascending!]
+    // - Strawberries (123d overdue > 90d) moves to inactive
     const defaultRun = computePantryForecasts(allReceipts, [], [], {
       nowMs: NOW_MS,
       horizonDays: 5,
       inactiveCutoffDays: 90,
     });
+    const overdueKeys = defaultRun.filter((f) => f.urgency === 'overdue').map((f) => f.productKey);
+    expect(overdueKeys).toEqual(['ean:20090010', 'ean:20090002']);
     expect(defaultRun.find((f) => f.productKey === 'ean:20090001')?.urgency).toBe('inactive');
-    expect(defaultRun.find((f) => f.productKey === 'ean:20090002')?.urgency).toBe('overdue');
 
-    // Raising cutoff to 180d keeps strawberries active (130d <= 180d)
+    // Tightening max overdue to 30d also hides 55d-overdue olive oil, leaving only 2d-overdue milk
+    const thirtyDayCap = computePantryForecasts(allReceipts, [], [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      inactiveCutoffDays: 30,
+    });
+    expect(thirtyDayCap.filter((f) => f.urgency === 'overdue').map((f) => f.productKey)).toEqual([
+      'ean:20090010',
+    ]);
+    expect(thirtyDayCap.find((f) => f.productKey === 'ean:20090002')?.urgency).toBe('inactive');
+
+    // Raising limit to 180d keeps strawberries active (123d <= 180d), sorted 3rd (2d < 55d < 123d)
     const longerCutoff = computePantryForecasts(allReceipts, [], [], {
       nowMs: NOW_MS,
       horizonDays: 5,
       inactiveCutoffDays: 180,
     });
-    expect(longerCutoff.find((f) => f.productKey === 'ean:20090001')?.urgency).toBe('overdue');
+    expect(longerCutoff.filter((f) => f.urgency === 'overdue').map((f) => f.productKey)).toEqual([
+      'ean:20090010',
+      'ean:20090002',
+      'ean:20090001',
+    ]);
 
-    // Disabling cutoff (0) keeps everything overdue
+    // Disabling limit (0) keeps everything overdue in ascending overdue order
     const disabledCutoff = computePantryForecasts(allReceipts, [], [], {
       nowMs: NOW_MS,
       horizonDays: 5,
@@ -156,7 +180,7 @@ describe('Pantry Depletion Forecasting Engine', () => {
     });
     expect(disabledCutoff.find((f) => f.productKey === 'ean:20090001')?.urgency).toBe('overdue');
 
-    // Pinning an inactive staple restores it to active overdue even with 30d cutoff
+    // Pinning an inactive staple restores it to active overdue even with 30d cap
     const pinnedTracked: TrackedProduct[] = [
       {
         productKey: 'ean:20090001',

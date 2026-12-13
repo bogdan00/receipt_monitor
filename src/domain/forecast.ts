@@ -16,7 +16,7 @@ import type {
   Receipt,
   TrackedProduct,
 } from '../types/models';
-import { classifyDepletionUrgency } from '../utils/statusClassifier';
+import { classifyDepletionUrgency, isOverdueSortedAscending } from '../utils/statusClassifier';
 import { inferCategory, resolveCanonicalKey } from './normalization';
 
 const MS_PER_DAY = 86_400_000;
@@ -28,7 +28,6 @@ const SAME_DAY_MERGE_WINDOW_MS = 12 * 3_600_000;
 export const DEFAULT_INACTIVE_CUTOFF_DAYS = 90;
 export const MIN_INACTIVE_CUTOFF_DAYS = 14;
 export const MAX_INACTIVE_CUTOFF_DAYS = 365;
-export const INACTIVE_INTERVAL_MULTIPLIER = 4;
 
 export interface ForecastOptions {
   /** Reference "now" timestamp in epoch ms */
@@ -36,15 +35,15 @@ export interface ForecastOptions {
   /** Shopping horizon in days (default 5) */
   horizonDays?: number;
   /**
-   * Dormant/seasonal recency cutoff in days (default 90; 0 disables dormancy aging).
-   * Unpinned staples unpurchased longer than `max(cutoffDays, 4 * avgIntervalDays)`
-   * move from Overdue into the quiet `'inactive'` tier.
+   * Max overdue limit in days (default 90; 0 disables aging).
+   * Unpinned staples overdue by more than `cutoffDays` move from Overdue into
+   * the quiet `'inactive'` tier so stale items never exceed the configured overdue cap.
    */
   inactiveCutoffDays?: number;
 }
 
 /**
- * Clamps the user-configured inactive cutoff days:
+ * Clamps the user-configured max overdue cutoff days:
  * `<= 0` disables dormancy aging (`0`); positive values clamp to `[14, 365]`.
  */
 export function clampInactiveCutoffDays(days: number): number {
@@ -55,37 +54,21 @@ export function clampInactiveCutoffDays(days: number): number {
 }
 
 /**
- * Computes the effective dormancy threshold in days: `max(clampedCutoff, avgIntervalDays * 4)`.
- * Returns `Infinity` when dormancy aging is disabled (`cutoffDays <= 0`).
- */
-export function computeDormancyThresholdDays(
-  cutoffDays: number,
-  avgIntervalDays: number | null,
-): number {
-  const safeCutoff = clampInactiveCutoffDays(cutoffDays);
-  if (safeCutoff <= 0) return Number.POSITIVE_INFINITY;
-  const safeInterval =
-    avgIntervalDays !== null && Number.isFinite(avgIntervalDays) && avgIntervalDays > 0
-      ? avgIntervalDays
-      : 0;
-  return Math.max(safeCutoff, safeInterval * INACTIVE_INTERVAL_MULTIPLIER);
-}
-
-/**
- * Determines whether an overdue staple has aged out into the dormant/seasonal `'inactive'` tier.
+ * Determines whether an overdue staple exceeds the configured max overdue limit
+ * and should age out into the dormant/seasonal `'inactive'` tier.
  * Pinned staples and staples explicitly marked "Out Now" after their last purchase stay active.
  */
 export function isDormantStaple(params: {
-  daysSinceLastPurchase: number;
-  avgIntervalDays: number | null;
+  overdueDays: number;
   cutoffDays: number;
   pinned: boolean;
   markedOutAfterPurchase: boolean;
 }): boolean {
   if (params.pinned || params.markedOutAfterPurchase) return false;
-  const threshold = computeDormancyThresholdDays(params.cutoffDays, params.avgIntervalDays);
-  if (!Number.isFinite(threshold)) return false;
-  return params.daysSinceLastPurchase > threshold;
+  const safeCutoff = clampInactiveCutoffDays(params.cutoffDays);
+  if (safeCutoff <= 0) return false;
+  const safeOverdue = Number.isFinite(params.overdueDays) ? Math.max(0, params.overdueDays) : 0;
+  return safeOverdue > safeCutoff;
 }
 
 /**
@@ -359,12 +342,14 @@ export function computePantryForecasts(
     }
 
     const baseUrgency = computeUrgency(daysRemaining, horizonDays);
-    const daysSinceLastPurchase = Math.max(0, (nowMs - latestEvent.timestampMs) / MS_PER_DAY);
+    const overdueDays =
+      daysRemaining !== null && Number.isFinite(daysRemaining) && daysRemaining < 0
+        ? Math.abs(daysRemaining)
+        : 0;
     const dormant =
       baseUrgency === 'overdue' &&
       isDormantStaple({
-        daysSinceLastPurchase,
-        avgIntervalDays,
+        overdueDays,
         cutoffDays: inactiveCutoffDays,
         pinned: pref?.pinned ?? false,
         markedOutAfterPurchase,
@@ -399,7 +384,9 @@ export function computePantryForecasts(
     });
   }
 
-  // Sort: Pinned first, then urgency rank, then soonest daysRemaining, then alphabetical
+  // Sort: Pinned first, then urgency rank.
+  // Within overdue/inactive (daysRemaining <= 0), sort by overdue days ASCENDING (0d, 1d, 2d…)
+  // so freshly depleted staples appear first. Within stocked/upcoming (> 0), soonest runout first.
   forecasts.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     const rankA = classifyDepletionUrgency(a.urgency).sortRank;
@@ -407,7 +394,12 @@ export function computePantryForecasts(
     if (rankA !== rankB) return rankA - rankB;
     const dA = a.daysRemaining ?? Number.POSITIVE_INFINITY;
     const dB = b.daysRemaining ?? Number.POSITIVE_INFINITY;
-    if (dA !== dB) return dA - dB;
+    if (dA !== dB) {
+      if (isOverdueSortedAscending(a.urgency)) {
+        return dB - dA;
+      }
+      return dA - dB;
+    }
     return a.displayName.localeCompare(b.displayName, 'ro');
   });
 

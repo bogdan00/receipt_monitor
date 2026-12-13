@@ -218,8 +218,8 @@ export function PantryView({
         {filter === 'inactive' && (
           <p className="muted-text" data-testid="inactive-filter-note">
             {inactiveCutoffDays > 0
-              ? `Items unpurchased for over ${inactiveCutoffDays} days (or 4× their usual cadence). Tap any item and Pin it to restore active alerts, or adjust the cutoff in Shop.`
-              : 'Inactive aging is currently off (all overdue items stay active). Adjust it in Shop.'}
+              ? `Items overdue by more than ${inactiveCutoffDays} days. Tap any item and Pin it to restore active alerts, or adjust the limit in Shop.`
+              : 'Max overdue limit is currently off (all overdue items stay active). Adjust it in Shop.'}
           </p>
         )}
       </div>

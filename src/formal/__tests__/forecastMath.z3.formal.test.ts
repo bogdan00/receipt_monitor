@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { compileBoolToZ3 } from '../core/z3ExprCompiler';
 import { getZ3, proveTheorem } from '../core/z3Prover';
 import {
-  DORMANCY_THRESHOLD_SOUNDNESS_PROP,
+  ACTIVE_OVERDUE_BOUND_PROP,
   HORIZON_BOUNDS_PROP,
   INACTIVE_CUTOFF_BOUNDS_PROP,
   MONOTONICITY_PROP,
@@ -84,15 +84,15 @@ describe('Tier 2 Z3 SMT Proofs: Forecast Math Unbounded Universal Properties', (
     expect(res.status).toBe('proved');
   });
 
-  it('proves dormancy threshold is ALWAYS >= clampedCutoff and >= 4 * interval for ALL positive cutoffs and non-negative intervals', async () => {
+  it('proves active unpinned overdue staples ALWAYS satisfy overdueDays <= clampedCutoff <= 365 for ALL positive cutoffs and non-negative overdueDays', async () => {
     const z3 = await getZ3();
-    const res = await proveTheorem('dormancy_threshold_soundness', z3, (ctx) => {
+    const res = await proveTheorem('active_overdue_bound', z3, (ctx) => {
       const cutoff = ctx.Int.const('cutoff');
-      const interval = ctx.Int.const('interval');
+      const overdueDays = ctx.Int.const('overdueDays');
       return {
-        premises: [cutoff.gt(ctx.Int.val(0)), interval.ge(ctx.Int.val(0))],
-        conclusion: compileBoolToZ3(ctx, DORMANCY_THRESHOLD_SOUNDNESS_PROP, {
-          ints: { cutoff, interval },
+        premises: [cutoff.gt(ctx.Int.val(0)), overdueDays.ge(ctx.Int.val(0))],
+        conclusion: compileBoolToZ3(ctx, ACTIVE_OVERDUE_BOUND_PROP, {
+          ints: { cutoff, overdueDays },
           bools: {},
         }),
       };

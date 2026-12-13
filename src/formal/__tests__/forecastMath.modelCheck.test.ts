@@ -2,20 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { forAll, forAllPairs, forAllTriples } from '../core/algebra';
 import { evalBool, evalInt } from '../core/exprIr';
 import {
+  ACTIVE_OVERDUE_BOUND_PROP,
   CLAMPED_HORIZON_IR,
   CLAMPED_INACTIVE_CUTOFF_IR,
-  DORMANCY_THRESHOLD_IR,
-  DORMANCY_THRESHOLD_SOUNDNESS_PROP,
   HORIZON_BOUNDS_PROP,
   INACTIVE_CUTOFF_BOUNDS_PROP,
+  IS_DORMANT_IR,
   MONOTONICITY_PROP,
   REMAINING_BOUNDS_PROP,
   REMAINING_STOCK_IR,
 } from '../specs/forecastMathSpec';
 import {
   clampInactiveCutoffDays,
-  computeDormancyThresholdDays,
   computeUrgency,
+  isDormantStaple,
   projectStockDepletion,
 } from '../../domain/forecast';
 import { saveInactiveCutoffDays, saveShoppingHorizonDays } from '../../storage/prefs';
@@ -25,7 +25,7 @@ describe('Tier 1 Formal Verification: Forecast Math Bounds & Monotonicity (Share
   const CONSUMED = [0, 1, 2, 5, 12, 30];
   const HORIZONS = [-5, 0, 1, 2, 5, 10, 14, 20, 99];
   const CUTOFFS = [-10, 0, 1, 7, 14, 30, 60, 90, 180, 365, 500];
-  const INTERVALS = [0, 1, 7, 14, 30, 45, 90, 180];
+  const OVERDUE_DAYS = [0, 1, 14, 30, 60, 90, 91, 180, 365, 500];
 
   it('verifies production projectStockDepletion matches Shared IR remaining stock across all (stock, consumed) pairs', () => {
     forAllPairs('remaining_stock_conformance', STOCKS, CONSUMED, (stock, consumed) => {
@@ -71,7 +71,7 @@ describe('Tier 1 Formal Verification: Forecast Math Bounds & Monotonicity (Share
     expect(computeUrgency(null, 5)).toBe('insufficient_data');
   });
 
-  it('verifies inactive cutoff clamping and dormancy threshold match Shared IR across all (cutoff, interval) pairs', () => {
+  it('verifies max overdue cutoff clamping and dormancy predicate match Shared IR across all (cutoff, overdueDays) pairs', () => {
     forAll('inactive_cutoff_clamping', CUTOFFS, (c) => {
       const env = { ints: { cutoff: c }, bools: {} };
       expect(evalBool(INACTIVE_CUTOFF_BOUNDS_PROP, env)).toBe(true);
@@ -80,11 +80,17 @@ describe('Tier 1 Formal Verification: Forecast Math Bounds & Monotonicity (Share
     });
 
     const positiveCutoffs = CUTOFFS.filter((c) => c > 0);
-    forAllPairs('dormancy_threshold_conformance', positiveCutoffs, INTERVALS, (cutoff, interval) => {
-      const env = { ints: { cutoff, interval }, bools: {} };
-      expect(evalBool(DORMANCY_THRESHOLD_SOUNDNESS_PROP, env)).toBe(true);
-      const specThreshold = evalInt(DORMANCY_THRESHOLD_IR, env);
-      return computeDormancyThresholdDays(cutoff, interval) === specThreshold;
+    forAllPairs('active_overdue_bound_conformance', positiveCutoffs, OVERDUE_DAYS, (cutoff, overdueDays) => {
+      const env = { ints: { cutoff, overdueDays }, bools: {} };
+      expect(evalBool(ACTIVE_OVERDUE_BOUND_PROP, env)).toBe(true);
+      const specDormant = evalBool(IS_DORMANT_IR, env);
+      const prodDormant = isDormantStaple({
+        overdueDays,
+        cutoffDays: cutoff,
+        pinned: false,
+        markedOutAfterPurchase: false,
+      });
+      return prodDormant === specDormant;
     });
   });
 });
