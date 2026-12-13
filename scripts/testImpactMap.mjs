@@ -113,6 +113,7 @@ export const JOURNEY_IMPACT_RULES = [
     ],
     unitTests: [
       'src/domain/__tests__/receiptParser.test.ts',
+      'src/sync/__tests__/syncProgress.test.ts',
       'src/utils/__tests__/keyObfuscation.test.ts',
       'src/utils/__tests__/pairingLink.test.ts',
       'src/formal/__tests__/syncCoordinator.modelCheck.test.tsx',

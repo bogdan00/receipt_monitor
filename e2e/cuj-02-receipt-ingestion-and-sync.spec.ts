@@ -10,6 +10,10 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     const dayMs = 86_400_000;
     const now = Date.now();
     let page2Attempts = 0;
+    let releasePage2: () => void = () => {};
+    const page2Gate = new Promise<void>((resolve) => {
+      releasePage2 = resolve;
+    });
 
     await page.route(`${MOCK_PROXY}/**`, async (route) => {
       const providedKey = route.request().headers()['x-proxy-access-key'] ?? '';
@@ -108,6 +112,7 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
           });
           return;
         }
+        await page2Gate;
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -175,10 +180,18 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     await page.getByTestId('tab-receipts').click();
     await expect(page.getByTestId('receipt-row-lidl-RO-SYNC-1')).toBeVisible();
 
-    // Retry sync -> reads fresh knownIds from DB, fetches page 2 cleanly -> Up to date
+    // Retry sync -> reads fresh knownIds from DB, shows live progress bar while fetching page 2 -> Up to date
     await page.getByTestId('tab-sync').click();
     await page.getByTestId('sync-now-btn').click();
+    await expect(page.getByTestId('sync-progress-panel')).toBeVisible();
+    await expect(page.getByTestId('global-sync-progress')).toBeVisible();
+    await expect(page.getByTestId('sync-progress-label')).toContainText(/Batch 2 of 2/i);
+    await expect(page.getByTestId('sync-progress-percent')).toContainText('50%');
+    await expect(page.getByTestId('sync-progress-bar')).toHaveAttribute('aria-valuenow', '50');
+    releasePage2();
     await expect(page.getByTestId('sync-status-badge')).toContainText(/Up to date/i);
+    await expect(page.getByTestId('sync-progress-panel')).toHaveCount(0);
+    await expect(page.getByTestId('global-sync-progress')).toHaveCount(0);
     await expect(page.getByTestId('sync-success-banner')).toContainText(/imported 1 new/i);
 
     // Re-syncing identical receipts imports 0 duplicates (write-idempotent)

@@ -20,7 +20,7 @@ Allow non-technical mobile users (with zero browser DevTools) to connect their L
    - Reloading the app keeps the user signed in automatically; Lidl's rotated `refresh_token` is updated on-device after every sync.
 4. **GCP Proxy Sync, Access Key Enforcement & Phase-Split Recovery:**
    - If the Cloud Function rejects a missing/incorrect `X-Proxy-Access-Key` with HTTP `401`, the UI surfaces a clear error banner without touching Lidl.
-   - The serialized coalescing coordinator sends incremental sync requests with `knownIds` through `fetchWithTimeout`; new receipts with `itemsLine` persist to IndexedDB and update forecasts live in place without reloading.
+   - The serialized coalescing coordinator sends incremental sync requests with `knownIds` through `fetchWithTimeout`; while syncing, both the Sync card and the sticky header display a live progress bar (`role="progressbar"`) showing indeterminate connecting state on batch 1 and determinate batch/percentage/receipt counts as pages complete. New receipts with `itemsLine` persist to IndexedDB and update forecasts live in place without reloading.
    - Re-syncing identical receipts reports 0 duplicates added (write-idempotent).
    - If a multi-batch sync persists batch 1 to IndexedDB and fails on batch 2, the coordinator reloads persisted batch-1 receipts in `finally`, surfaces a recoverable error state, and retries from the fresh DB checkpoint without duplicating batch 1.
 5. **Lidl RO MLA Cookie Diagnostic (Advanced):** If syncing via `mla_cookie` mode returns Romanian `type: 0 / NATIVE` summary-only receipts (`htmlPrintedReceipt: null`), the UI stores the receipt summaries AND displays a clear diagnostic notice recommending Lidl Plus mobile sync for itemized depletion forecasting.
@@ -35,6 +35,6 @@ Allow non-technical mobile users (with zero browser DevTools) to connect their L
 - [ ] Mobile Email + Password sign-in supports 2FA code verification (`POST /auth/login` → `mfa_required` → `POST /auth/mfa`), saves the session obfuscated on-device, triggers immediate sync, and survives reload until **Disconnect** is tapped.
 - [ ] When Lidl returns `422 captcha_blocked`, the UI displays a clear non-technical fallback notice with a 1-tap path to fallbacks.
 - [ ] Opening a `#pair=` fragment connects the device, strips the hash immediately, and syncs cleanly.
-- [ ] Syncing through a mocked GCP proxy URL sends `X-Proxy-Access-Key` when configured, surfaces `401` rejections cleanly, handles phase-2 failures with live phase-1 persistence, and re-syncs with 0 duplicates.
+- [ ] Syncing through a mocked GCP proxy URL sends `X-Proxy-Access-Key` when configured, displays a live progress bar advancing across batches while syncing, surfaces `401` rejections cleanly, handles phase-2 failures with live phase-1 persistence, and re-syncs with 0 duplicates.
 - [ ] MLA `NATIVE`-only response displays the Romanian web-portal diagnostic message cleanly.
 - [ ] Pasting Lidl JSON and submitting manual quick-log both update pantry forecasts immediately and survive reload.

@@ -8,10 +8,16 @@ import {
 } from '../api/lidlProxyClient';
 import { classifySyncStatus } from '../utils/statusClassifier';
 import { buildPairingUrl } from '../utils/pairingLink';
+import {
+  createInitialSyncProgress,
+  formatSyncProgressSummary,
+  type SyncProgressState,
+} from '../sync/syncProgress';
 
 export interface SyncViewProps {
   syncCheckpoint: SyncCheckpoint;
   isSyncBusy: boolean;
+  syncProgress: SyncProgressState | null;
   syncErrorMessage: string | null;
   syncDiagnostics: string[];
   pairingNotice: string | null;
@@ -55,6 +61,7 @@ interface ActiveMfaPrompt {
 export function SyncView({
   syncCheckpoint,
   isSyncBusy,
+  syncProgress,
   syncErrorMessage,
   syncDiagnostics,
   pairingNotice,
@@ -588,6 +595,45 @@ export function SyncView({
         )}
 
         {renderConnectionBody()}
+
+        {isSyncBusy && (() => {
+          const activeProgress = syncProgress ?? createInitialSyncProgress();
+          const hasDeterminatePct = activeProgress.percent !== null;
+          return (
+            <div className="sync-progress-panel" data-testid="sync-progress-panel">
+              <div className="sync-progress-header">
+                <span data-testid="sync-progress-label">
+                  {formatSyncProgressSummary(activeProgress)}
+                </span>
+                <span data-testid="sync-progress-percent">
+                  {hasDeterminatePct ? `${activeProgress.percent}%` : '…'}
+                </span>
+              </div>
+              <div
+                className="sync-progress-track"
+                role="progressbar"
+                aria-label="Receipt sync progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={activeProgress.percent ?? undefined}
+                data-testid="sync-progress-bar"
+              >
+                <div
+                  className={
+                    hasDeterminatePct
+                      ? 'sync-progress-fill'
+                      : 'sync-progress-fill indeterminate'
+                  }
+                  style={hasDeterminatePct ? { width: `${activeProgress.percent}%` } : undefined}
+                />
+              </div>
+              <span className="muted-text" style={{ color: 'inherit', opacity: 0.85 }}>
+                Your Pantry and Receipts update live after each batch — feel free to browse while
+                syncing finishes.
+              </span>
+            </div>
+          );
+        })()}
 
         {authError && (
           <div className="banner banner-danger" data-testid="lidl-auth-error">

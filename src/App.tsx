@@ -62,6 +62,12 @@ import {
   resolveProxyBaseUrl,
 } from './api/lidlProxyClient';
 import { useSyncCoordinator } from './sync/useSyncCoordinator';
+import {
+  computeSyncProgressPercent,
+  createInitialSyncProgress,
+  estimateSyncPages,
+  type SyncProgressState,
+} from './sync/syncProgress';
 import { classifySyncStatus } from './utils/statusClassifier';
 import { parsePairingFragment } from './utils/pairingLink';
 import { PantryView } from './views/PantryView';
@@ -99,6 +105,7 @@ export function App() {
   );
   const [mlaCookie, setMlaCookie] = useState('');
   const [syncDiagnostics, setSyncDiagnostics] = useState<string[]>([]);
+  const [syncProgress, setSyncProgress] = useState<SyncProgressState | null>(null);
   const [pairingNotice, setPairingNotice] = useState<string | null>(null);
 
   // Synchronous refs eliminate stale-closure races when auto-syncing immediately after sign-in or pairing
@@ -240,6 +247,8 @@ export function App() {
       let hasMore = true;
       const MAX_PAGES = 10;
 
+      setSyncProgress(createInitialSyncProgress());
+
       try {
         while (hasMore && currentPage <= MAX_PAGES) {
           // Always re-read fresh known IDs from IndexedDB before each batch/retry.
@@ -284,8 +293,31 @@ export function App() {
 
           totalNativeOnly += batch.nativeOnlyCount;
           allDiagnostics.push(...batch.diagnostics);
+          const nextHasMore = batch.hasMore && batch.nextPage !== null && currentPage < MAX_PAGES;
+          const estimatedPages = estimateSyncPages({
+            completedPages: currentPage,
+            batchReceiptCount: batch.receipts.length,
+            totalCount: batch.totalCount,
+            hasMore: nextHasMore,
+            maxPages: MAX_PAGES,
+          });
+          const nextPage = batch.nextPage ?? currentPage + 1;
+
+          setSyncProgress({
+            phase: nextHasMore ? 'fetching' : 'saving',
+            currentPage: nextHasMore ? nextPage : currentPage,
+            completedPages: currentPage,
+            estimatedPages,
+            importedReceipts: totalAdded,
+            percent: computeSyncProgressPercent({
+              completedPages: currentPage,
+              estimatedPages,
+              hasMore: nextHasMore,
+            }),
+          });
+
           hasMore = batch.hasMore && batch.nextPage !== null;
-          currentPage = batch.nextPage ?? currentPage + 1;
+          currentPage = nextPage;
         }
 
         setSyncDiagnostics(Array.from(new Set(allDiagnostics)));
@@ -310,6 +342,8 @@ export function App() {
           updatedAt: Date.now(),
         });
         throw err;
+      } finally {
+        setSyncProgress(null);
       }
     },
     [mlaCookie, proxyAccessKey, proxyUrl, reloadFromDb, syncCheckpoint],
@@ -573,6 +607,10 @@ export function App() {
   };
 
   const headerSyncBadge = classifySyncStatus(syncCheckpoint.status, coordinator.isBusy);
+  const headerSyncLabel =
+    coordinator.isBusy && syncProgress?.percent !== null && syncProgress?.percent !== undefined
+      ? `Syncing ${syncProgress.percent}%`
+      : headerSyncBadge.label;
 
   return (
     <div className="app-shell">
@@ -592,7 +630,7 @@ export function App() {
               onClick={() => setActiveTab('sync')}
               data-testid="header-sync-pill"
             >
-              {headerSyncBadge.label}
+              {headerSyncLabel}
             </button>
             <button
               type="button"
@@ -605,6 +643,30 @@ export function App() {
             </button>
           </div>
         </div>
+        {coordinator.isBusy && (
+          <div
+            className="global-sync-bar"
+            role="progressbar"
+            aria-label="Syncing Lidl receipts"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={syncProgress?.percent ?? undefined}
+            data-testid="global-sync-progress"
+          >
+            <div
+              className={
+                syncProgress?.percent !== null && syncProgress?.percent !== undefined
+                  ? 'global-sync-bar-fill'
+                  : 'global-sync-bar-fill indeterminate'
+              }
+              style={
+                syncProgress?.percent !== null && syncProgress?.percent !== undefined
+                  ? { width: `${syncProgress.percent}%` }
+                  : undefined
+              }
+            />
+          </div>
+        )}
       </header>
 
       <main className="app-main">
@@ -658,6 +720,7 @@ export function App() {
               <SyncView
                 syncCheckpoint={syncCheckpoint}
                 isSyncBusy={coordinator.isBusy}
+                syncProgress={syncProgress}
                 syncErrorMessage={coordinator.lastErrorMessage}
                 syncDiagnostics={syncDiagnostics}
                 pairingNotice={pairingNotice}
