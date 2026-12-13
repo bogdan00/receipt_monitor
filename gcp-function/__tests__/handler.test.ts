@@ -74,7 +74,7 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
             return jsonResponse({
               totalCount: 2,
               size: 25,
-              records: [{ id: 'T-NEW' }, { id: 'T-OLD' }],
+              tickets: [{ id: 'T-NEW' }, { id: 'T-OLD' }],
             });
           }
           if (url.endsWith('/tickets/T-NEW')) {
@@ -140,7 +140,7 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
     expect(body.diagnostics[0]).toMatch(/NATIVE-only/i);
   });
 
-  it('enforces X-Proxy-Access-Key with 401 and zero outbound calls when accessKey is configured', async () => {
+  it('enforces X-Proxy-Access-Key with 401 and zero outbound calls across all POST routes', async () => {
     let outboundCalls = 0;
     const countingFetch = async () => {
       outboundCalls += 1;
@@ -163,7 +163,7 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
     expect(health.status).toBe(200);
     expect((health.body as { authRequired: boolean }).authRequired).toBe(true);
 
-    // Missing key -> 401, 0 outbound calls
+    // Missing key on /oauth/exchange -> 401, 0 outbound calls
     const missing = await handleProxyRequest(
       {
         method: 'POST',
@@ -174,6 +174,32 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
       { accessKey: 'top-secret-key', fetchImpl: countingFetch },
     );
     expect(missing.status).toBe(401);
+    expect(outboundCalls).toBe(0);
+
+    // Missing key on /auth/login -> 401, 0 outbound calls
+    const missingLogin = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/auth/login',
+        headers: {},
+        body: { email: 'user@example.com', password: 'secret' },
+      },
+      { accessKey: 'top-secret-key', fetchImpl: countingFetch },
+    );
+    expect(missingLogin.status).toBe(401);
+    expect(outboundCalls).toBe(0);
+
+    // Missing key on /auth/mfa -> 401, 0 outbound calls
+    const missingMfa = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/auth/mfa',
+        headers: {},
+        body: { mfaSession: 'abc', verificationCode: '123456' },
+      },
+      { accessKey: 'top-secret-key', fetchImpl: countingFetch },
+    );
+    expect(missingMfa.status).toBe(401);
     expect(outboundCalls).toBe(0);
 
     // Wrong key -> 401, 0 outbound calls
@@ -201,5 +227,138 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
     );
     expect(valid.status).toBe(200);
     expect(outboundCalls).toBe(1);
+  });
+
+  it('completes stateless headless email/password + 2FA login without storing password in mfaSession', async () => {
+    const mockFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url.startsWith('https://accounts.lidl.com/connect/authorize')) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: '/Account/Login?ReturnUrl=%2Fconnect%2Fauthorize%2Fcallback',
+            'Set-Cookie': 'lidl-sso=session1; Path=/',
+          },
+        });
+      }
+      if (url.includes('/Account/Login') && (init?.method ?? 'GET') === 'GET') {
+        return new Response(
+          `<form method="post" id="login-form"><div id="app" app-location="login" app-model='{"CountryCode":"RO"}' app-errors="{}"></div><input type="hidden" name="__RequestVerificationToken" value="csrf-step-1" /></form>`,
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/html',
+              'Set-Cookie': 'antiforgery=af1; Path=/',
+            },
+          },
+        );
+      }
+      if (url.includes('/Account/Login') && init?.method === 'POST') {
+        const bodyText = String(init.body ?? '');
+        expect(bodyText).toContain('Email=alex%40example.com');
+        expect(bodyText).toContain('__RequestVerificationToken=csrf-step-1');
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: '/account/login/verifymfacode',
+            'Set-Cookie': 'mfa-step=pending; Path=/',
+          },
+        });
+      }
+      if (url.includes('/verifymfacode') && (init?.method ?? 'GET') === 'GET') {
+        return new Response(
+          `<form method="post" action="/account/login/verifymfacode"><div id="app" app-location="verifymfacode" app-model='{"Method":"phone","ObfuscatedData":"+40***89"}' app-errors="{}"></div><input type="hidden" name="__RequestVerificationToken" value="csrf-mfa-2" /></form>`,
+          { status: 200, headers: { 'Content-Type': 'text/html' } },
+        );
+      }
+      if (url.includes('/verifymfacode') && init?.method === 'POST') {
+        const bodyText = String(init.body ?? '');
+        expect(bodyText).toContain('VerificationCode=654321');
+        expect(bodyText).toContain('__RequestVerificationToken=csrf-mfa-2');
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: 'com.lidlplus.app://callback?code=AUTH_CODE_999&state=ok',
+          },
+        });
+      }
+      if (url === 'https://accounts.lidl.com/connect/token') {
+        const bodyText = String(init?.body ?? '');
+        expect(bodyText).toContain('code=AUTH_CODE_999');
+        return jsonResponse({ refresh_token: 'rt-mobile-live', expires_in: 3600 });
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404);
+    };
+
+    // Step 1: Email + password -> mfa_required
+    const step1 = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/auth/login',
+        headers: {},
+        body: {
+          email: 'alex@example.com',
+          password: 'super-secret-password-999',
+          country: 'RO',
+        },
+      },
+      { fetchImpl: mockFetch },
+    );
+
+    expect(step1.status).toBe(200);
+    const body1 = step1.body as {
+      status: string;
+      mfaSession: string;
+      obfuscatedTarget?: string;
+    };
+    expect(body1.status).toBe('mfa_required');
+    expect(body1.obfuscatedTarget).toBe('+40***89');
+    expect(body1.mfaSession.length).toBeGreaterThan(20);
+    // Invariant: password MUST NEVER appear inside mfaSession
+    const decodedSession = Buffer.from(body1.mfaSession, 'base64url').toString('utf8');
+    expect(decodedSession).not.toContain('super-secret-password-999');
+
+    // Step 2: Submit 6-digit verification code -> authenticated with refreshToken
+    const step2 = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/auth/mfa',
+        headers: {},
+        body: {
+          mfaSession: body1.mfaSession,
+          verificationCode: '654321',
+        },
+      },
+      { fetchImpl: mockFetch },
+    );
+
+    expect(step2.status).toBe(200);
+    const body2 = step2.body as { status: string; refreshToken: string };
+    expect(body2.status).toBe('authenticated');
+    expect(body2.refreshToken).toBe('rt-mobile-live');
+  });
+
+  it('fails closed with 422 captcha_blocked when Lidl returns Akamai/reCAPTCHA block', async () => {
+    const blocked = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/auth/login',
+        headers: {},
+        body: {
+          email: 'alex@example.com',
+          password: 'password123',
+          country: 'RO',
+        },
+      },
+      {
+        fetchImpl: async () =>
+          new Response('<html><body>Access Denied Reference #18.abc123</body></html>', {
+            status: 403,
+            headers: { 'Content-Type': 'text/html' },
+          }),
+      },
+    );
+
+    expect(blocked.status).toBe(422);
+    expect((blocked.body as { status: string }).status).toBe('captcha_blocked');
   });
 });

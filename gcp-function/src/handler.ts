@@ -8,6 +8,7 @@
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { handleLidlHeadlessLogin, handleLidlHeadlessMfa } from './authFlow.js';
 
 export interface ProxyHttpRequest {
   method: string;
@@ -133,6 +134,7 @@ export async function handleProxyRequest(
         service: 'receipt-monitor-lidl-proxy',
         modes: ['lidl_plus', 'mla_cookie'],
         authRequired: expectedKey.length > 0,
+        supportsHeadlessLogin: true,
       },
     };
   }
@@ -141,7 +143,7 @@ export async function handleProxyRequest(
     return {
       status: 405,
       headers: { ...cors, 'Content-Type': 'application/json' },
-      body: { error: 'Method not allowed. Use POST /sync or POST /oauth/exchange.' },
+      body: { error: 'Method not allowed. Use POST /sync, /auth/login, /auth/mfa, or /oauth/exchange.' },
     };
   }
 
@@ -160,6 +162,54 @@ export async function handleProxyRequest(
     string,
     unknown
   >;
+
+  // Endpoint 0A: Headless Lidl Plus Email/Phone + Password Login (stateless, fail-closed on CAPTCHA)
+  if (normalizedPath.endsWith('/auth/login')) {
+    const email = typeof body.email === 'string' ? body.email.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!email || !password) {
+      return {
+        status: 400,
+        headers: { ...cors, 'Content-Type': 'application/json' },
+        body: { status: 'error', error: 'Enter both your Lidl Plus email/phone and password.' },
+      };
+    }
+    const country =
+      typeof body.country === 'string' && /^[A-Za-z]{2}$/.test(body.country.trim())
+        ? body.country.trim().toUpperCase()
+        : 'RO';
+    const languageCode =
+      typeof body.languageCode === 'string' && body.languageCode.trim()
+        ? body.languageCode.trim()
+        : `${country.toLowerCase()}-${country}`;
+
+    return handleLidlHeadlessLogin(fetchImpl, cors, {
+      email,
+      password,
+      country,
+      languageCode,
+      timeoutMs,
+    });
+  }
+
+  // Endpoint 0B: Headless Lidl Plus 2-Step Verification (stateless via ephemeral mfaSession)
+  if (normalizedPath.endsWith('/auth/mfa')) {
+    const mfaSession = typeof body.mfaSession === 'string' ? body.mfaSession.trim() : '';
+    const verificationCode =
+      typeof body.verificationCode === 'string' ? body.verificationCode.trim() : '';
+    if (!mfaSession || !verificationCode) {
+      return {
+        status: 400,
+        headers: { ...cors, 'Content-Type': 'application/json' },
+        body: { status: 'error', error: 'Missing verification session or code.' },
+      };
+    }
+    return handleLidlHeadlessMfa(fetchImpl, cors, {
+      mfaSession,
+      verificationCode,
+      timeoutMs,
+    });
+  }
 
   // Endpoint 1: Exchange Lidl Plus PKCE authorization code for 30-day refresh_token
   if (normalizedPath.endsWith('/oauth/exchange')) {
@@ -346,12 +396,13 @@ async function handleLidlPlusSync(
   }
 
   const listJson = (await listRes.json()) as {
+    tickets?: Array<{ id?: string }>;
     records?: Array<{ id?: string }>;
     items?: Array<{ id?: string }>;
     totalCount?: number;
     size?: number;
   };
-  const records = listJson.records ?? listJson.items ?? [];
+  const records = listJson.tickets ?? listJson.records ?? listJson.items ?? [];
   const totalCount = listJson.totalCount ?? records.length;
 
   // Step 3: Fetch itemized details ONLY for unknown ticket IDs

@@ -25,15 +25,20 @@ import {
   upsertReceipts,
 } from './storage/db';
 import {
+  clearSavedRefreshToken,
   loadCountryCode,
+  loadRememberSessionPref,
   loadSavedProxyAccessKey,
   loadSavedProxyUrl,
+  loadSavedRefreshToken,
   loadShoppingHorizonDays,
   loadSyncMode,
   loadThemePreference,
   saveCountryCode,
   saveProxyAccessKey,
   saveProxyUrl,
+  saveRefreshToken,
+  saveRememberSessionPref,
   saveShoppingHorizonDays,
   saveSyncMode,
   saveThemePreference,
@@ -56,6 +61,7 @@ import {
 } from './api/lidlProxyClient';
 import { useSyncCoordinator } from './sync/useSyncCoordinator';
 import { classifySyncStatus } from './utils/statusClassifier';
+import { parsePairingFragment } from './utils/pairingLink';
 import { PantryView } from './views/PantryView';
 import { ShoppingListView } from './views/ShoppingListView';
 import { ReceiptsView } from './views/ReceiptsView';
@@ -82,10 +88,23 @@ export function App() {
   const [syncMode, setSyncMode] = useState<LidlSyncMode>(() => loadSyncMode());
   const [country, setCountry] = useState<string>(() => loadCountryCode());
 
-  // Ephemeral session-only credentials (never persisted to localStorage or IndexedDB)
-  const [refreshToken, setRefreshToken] = useState('');
+  const [rememberSession, setRememberSession] = useState<boolean>(() => loadRememberSessionPref());
+  const [refreshToken, setRefreshToken] = useState<string>(() =>
+    loadRememberSessionPref() ? loadSavedRefreshToken() : '',
+  );
   const [mlaCookie, setMlaCookie] = useState('');
   const [syncDiagnostics, setSyncDiagnostics] = useState<string[]>([]);
+  const [pairingNotice, setPairingNotice] = useState<string | null>(null);
+
+  // Synchronous refs eliminate stale-closure races when auto-syncing immediately after sign-in or pairing
+  const refreshTokenRef = useRef(refreshToken);
+  const rememberSessionRef = useRef(rememberSession);
+  const countryRef = useRef(country);
+  const syncModeRef = useRef(syncMode);
+  refreshTokenRef.current = refreshToken;
+  rememberSessionRef.current = rememberSession;
+  countryRef.current = country;
+  syncModeRef.current = syncMode;
 
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [products, setProducts] = useState<TrackedProduct[]>([]);
@@ -108,9 +127,36 @@ export function App() {
     setSyncCheckpoint(snapshot.syncCheckpoint);
   }, []);
 
-  // Boot: run idempotent crash recovery BEFORE loading UI data
+  // Boot: run idempotent crash recovery BEFORE loading UI data, and consume any #pair= fragment
   useEffect(() => {
     let active = true;
+    const consumePairingHash = () => {
+      const paired = parsePairingFragment(window.location.hash);
+      if (!paired) return;
+      try {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      } catch {
+        // Ignore history restriction
+      }
+      refreshTokenRef.current = paired.refreshToken;
+      countryRef.current = paired.country;
+      syncModeRef.current = 'lidl_plus';
+      setRefreshToken(paired.refreshToken);
+      setCountry(paired.country);
+      saveCountryCode(paired.country);
+      setSyncMode('lidl_plus');
+      saveSyncMode('lidl_plus');
+      setRememberSession(true);
+      rememberSessionRef.current = true;
+      saveRememberSessionPref(true);
+      saveRefreshToken(paired.refreshToken);
+      setPairingNotice('Phone paired with Lidl Plus! Tap Sync Receipts to import your history.');
+      setActiveTab('sync');
+    };
+
+    consumePairingHash();
+    window.addEventListener('hashchange', consumePairingHash);
+
     void (async () => {
       await recoverInterruptedSyncs();
       await reloadFromDb();
@@ -118,6 +164,7 @@ export function App() {
     })();
     return () => {
       active = false;
+      window.removeEventListener('hashchange', consumePairingHash);
     };
   }, [reloadFromDb]);
 
@@ -166,12 +213,14 @@ export function App() {
   // Multi-batch incremental sync executor with fresh DB checkpoint reads & phase-split safety
   const executeSync = useCallback(
     async ({ signal }: { signal: AbortSignal }) => {
+      const activeMode = syncModeRef.current;
+      const activeCountry = countryRef.current;
       const now = Date.now();
       const checkpointStart: SyncCheckpoint = {
         ...syncCheckpoint,
         id: PRIMARY_SYNC_CHECKPOINT_ID,
         status: 'syncing',
-        lastMode: syncMode,
+        lastMode: activeMode,
         lastError: undefined,
         updatedAt: now,
       };
@@ -182,7 +231,7 @@ export function App() {
       let totalNativeOnly = 0;
       const allDiagnostics: string[] = [];
       let currentPage = 1;
-      let currentRefresh = refreshToken;
+      let currentRefresh = refreshTokenRef.current;
       let hasMore = true;
       const MAX_PAGES = 10;
 
@@ -198,9 +247,9 @@ export function App() {
             {
               proxyUrl,
               proxyAccessKey,
-              mode: syncMode,
-              country,
-              languageCode: `${country.toLowerCase()}-${country}`,
+              mode: activeMode,
+              country: activeCountry,
+              languageCode: `${activeCountry.toLowerCase()}-${activeCountry}`,
               refreshToken: currentRefresh,
               cookie: mlaCookie,
               knownIds,
@@ -212,7 +261,11 @@ export function App() {
 
           if (batch.rotatedRefreshToken) {
             currentRefresh = batch.rotatedRefreshToken;
+            refreshTokenRef.current = batch.rotatedRefreshToken;
             setRefreshToken(batch.rotatedRefreshToken);
+            if (rememberSessionRef.current) {
+              saveRefreshToken(batch.rotatedRefreshToken);
+            }
           }
 
           if (batch.receipts.length > 0) {
@@ -233,7 +286,7 @@ export function App() {
           id: PRIMARY_SYNC_CHECKPOINT_ID,
           status: 'synced',
           lastSyncedAt: Date.now(),
-          lastMode: syncMode,
+          lastMode: activeMode,
           nativeOnlyCount: totalNativeOnly,
           lastImportedCount: totalAdded,
           lastError: undefined,
@@ -252,7 +305,7 @@ export function App() {
         throw err;
       }
     },
-    [country, mlaCookie, proxyAccessKey, proxyUrl, refreshToken, reloadFromDb, syncCheckpoint, syncMode],
+    [mlaCookie, proxyAccessKey, proxyUrl, reloadFromDb, syncCheckpoint],
   );
 
   const coordinator = useSyncCoordinator({
@@ -297,13 +350,59 @@ export function App() {
   };
 
   const handleSyncModeChange = (mode: LidlSyncMode) => {
+    syncModeRef.current = mode;
     setSyncMode(mode);
     saveSyncMode(mode);
   };
 
   const handleCountryChange = (nextCountry: string) => {
+    countryRef.current = nextCountry;
     setCountry(nextCountry);
     saveCountryCode(nextCountry);
+  };
+
+  const handleRefreshTokenChange = (token: string) => {
+    refreshTokenRef.current = token;
+    setRefreshToken(token);
+    if (rememberSessionRef.current) {
+      saveRefreshToken(token);
+    }
+  };
+
+  const handleRememberSessionChange = (remember: boolean) => {
+    rememberSessionRef.current = remember;
+    setRememberSession(remember);
+    saveRememberSessionPref(remember);
+    if (remember && refreshTokenRef.current.trim()) {
+      saveRefreshToken(refreshTokenRef.current);
+    }
+  };
+
+  const handleAuthenticatedAndSync = (token: string, shouldRemember: boolean) => {
+    rememberSessionRef.current = shouldRemember;
+    setRememberSession(shouldRemember);
+    saveRememberSessionPref(shouldRemember);
+
+    syncModeRef.current = 'lidl_plus';
+    setSyncMode('lidl_plus');
+    saveSyncMode('lidl_plus');
+
+    refreshTokenRef.current = token;
+    setRefreshToken(token);
+    if (shouldRemember) {
+      saveRefreshToken(token);
+    } else {
+      clearSavedRefreshToken();
+    }
+    setPairingNotice(null);
+    coordinator.triggerSync('user');
+  };
+
+  const handleDisconnectLidl = () => {
+    refreshTokenRef.current = '';
+    setRefreshToken('');
+    clearSavedRefreshToken();
+    setPairingNotice(null);
   };
 
   const getOrCreateProduct = (productKey: string, now: number): TrackedProduct => {
@@ -449,6 +548,10 @@ export function App() {
     setSyncDiagnostics([]);
     setProxyAccessKey('');
     saveProxyAccessKey('');
+    refreshTokenRef.current = '';
+    setRefreshToken('');
+    clearSavedRefreshToken();
+    setPairingNotice(null);
     closeOverlay();
     await reloadFromDb();
   };
@@ -538,18 +641,23 @@ export function App() {
                 isSyncBusy={coordinator.isBusy}
                 syncErrorMessage={coordinator.lastErrorMessage}
                 syncDiagnostics={syncDiagnostics}
+                pairingNotice={pairingNotice}
                 proxyUrl={proxyUrl}
                 proxyAccessKey={proxyAccessKey}
                 hasBundledAccessKey={hasBundledProxyAccessKey()}
                 syncMode={syncMode}
                 country={country}
                 refreshToken={refreshToken}
+                rememberSession={rememberSession}
                 mlaCookie={mlaCookie}
                 onProxyUrlChange={handleProxyUrlChange}
                 onProxyAccessKeyChange={handleProxyAccessKeyChange}
                 onSyncModeChange={handleSyncModeChange}
                 onCountryChange={handleCountryChange}
-                onRefreshTokenChange={setRefreshToken}
+                onRefreshTokenChange={handleRefreshTokenChange}
+                onRememberSessionChange={handleRememberSessionChange}
+                onAuthenticatedAndSync={handleAuthenticatedAndSync}
+                onDisconnectLidl={handleDisconnectLidl}
                 onMlaCookieChange={setMlaCookie}
                 onTriggerSync={() => coordinator.triggerSync('user')}
                 onCancelSync={() => coordinator.cancelSync()}

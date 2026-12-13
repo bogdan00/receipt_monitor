@@ -5,26 +5,36 @@
 **Related ADRs:** [ADR-01](../adr/ADR-01-architecture-and-lidl-ingestion.md), [ADR-02](../adr/ADR-02-verification-and-ci-parity.md), [ADR-04](../adr/ADR-04-two-tier-formal-verification.md)
 
 ## Goal
-Allow users to ingest Lidl Romania receipts reliably via their deployed GCP Cloud Function proxy (Lidl Plus mobile refresh token OR MLA web cookie), offline JSON/HTML file/paste import, or manual quick-purchase entry — with idempotent deduplication, crash-safe recovery, and live in-place forecast updates.
+Allow non-technical mobile users (with zero browser DevTools) to connect their Lidl Plus account and ingest Lidl Romania receipts cleanly via guided Email/Phone + Password + 2FA sign-in, remembered on-device sessions, 1-time `#pair=` household device pairing, or offline file/JSON import & manual quick-purchase entry — with idempotent deduplication, crash-safe recovery, and live in-place forecast updates.
 
 ## User Flow
-1. User opens the **Sync & Import** view.
-2. **GCP Proxy Sync (Lidl Plus Mobile API):** User enters their GCP Cloud Function URL, optional **Proxy Access Key** (household passphrase sent via `X-Proxy-Access-Key` header when the Cloud Function has `PROXY_ACCESS_KEY` enabled), and Lidl Plus refresh token (or completes the guided PKCE code-exchange helper), then taps **Sync Receipts**.
-   - If the Cloud Function rejects a missing/incorrect access key with HTTP `401`, the UI surfaces a clear error banner without touching Lidl.
-   - The serialized coalescing coordinator sends an incremental sync request with `knownIds` through `fetchWithTimeout`.
-   - New receipts with `itemsLine` are parsed, persisted to IndexedDB, and the dashboard/badge updates live in place without reloading.
+1. User opens the **Sync** view on their phone.
+2. **Non-Technical Mobile Sign-In (Primary):**
+   - When not yet connected, user sees a plain-English **Sign in to Lidl Plus** card (Email/Phone, Password, Country defaulting to Romania `RO`, and **"Keep me signed in on this phone"** enabled by default). Technical fields (Cloud Function URL, Access Key, API Mode, MLA Cookie, PKCE, raw JSON paste) stay hidden inside a collapsed **Advanced & Developer Settings** drawer.
+   - Tapping **Sign In & Sync** calls `POST /auth/login` through the stateless GCP proxy (password is sent once over HTTPS and never persisted).
+   - If Lidl requires 2-step verification (SMS or email code), the UI switches cleanly to a **6-digit verification code** prompt (`POST /auth/mfa`).
+   - On success, the refresh token is saved obfuscated on-device (when "Keep me signed in" is checked) and receipt sync starts automatically.
+   - If Lidl blocks automatic login with a CAPTCHA / anti-bot check (`422 captcha_blocked`), the UI stops cleanly (no CAPTCHA bypass) and displays a plain-English fallback banner guiding the user to Quick-Log, Receipt File Import, or Manual / Desktop Pairing.
+3. **Connected State & Household Device Pairing:**
+   - Once connected, the card shows a green **Connected to Lidl Plus** state with a single primary **Sync Receipts** button, a **Pair Another Phone** action (creates a `#pair=` URL fragment that never leaves the device/browser and strips immediately from the address bar on load), and a **Disconnect** button that clears the saved session.
+   - Reloading the app keeps the user signed in automatically; Lidl's rotated `refresh_token` is updated on-device after every sync.
+4. **GCP Proxy Sync, Access Key Enforcement & Phase-Split Recovery:**
+   - If the Cloud Function rejects a missing/incorrect `X-Proxy-Access-Key` with HTTP `401`, the UI surfaces a clear error banner without touching Lidl.
+   - The serialized coalescing coordinator sends incremental sync requests with `knownIds` through `fetchWithTimeout`; new receipts with `itemsLine` persist to IndexedDB and update forecasts live in place without reloading.
    - Re-syncing identical receipts reports 0 duplicates added (write-idempotent).
-3. **Lidl RO MLA Cookie Diagnostic:** If syncing via `mla_cookie` mode returns Romanian `type: 0 / NATIVE` summary-only receipts (`htmlPrintedReceipt: null`), the UI stores the receipt summaries AND displays a clear diagnostic notice explaining that Lidl RO web omits line items and recommending Lidl Plus mobile token sync for itemized depletion forecasting.
-4. **Phase-Split Failure Recovery:** If a multi-batch sync persists batch 1 to IndexedDB and fails on batch 2, the coordinator reloads persisted batch-1 receipts in `finally`, surfaces a recoverable error state, and retries from the fresh DB checkpoint without duplicating batch 1.
-5. **Offline JSON / HTML Import & Manual Quick-Log:** Users can paste/upload Lidl JSON (`itemsLine` or `htmlPrintedReceipt`) or log a quick manual purchase (e.g., `"Lapte 3.5% 1L"`, qty `2`) and immediately see forecasts update in place.
+   - If a multi-batch sync persists batch 1 to IndexedDB and fails on batch 2, the coordinator reloads persisted batch-1 receipts in `finally`, surfaces a recoverable error state, and retries from the fresh DB checkpoint without duplicating batch 1.
+5. **Lidl RO MLA Cookie Diagnostic (Advanced):** If syncing via `mla_cookie` mode returns Romanian `type: 0 / NATIVE` summary-only receipts (`htmlPrintedReceipt: null`), the UI stores the receipt summaries AND displays a clear diagnostic notice recommending Lidl Plus mobile sync for itemized depletion forecasting.
+6. **Quick-Log Purchase & Offline Import:** Users can log a manual corner-store purchase (e.g., `"Lapte 3.5% 1L"`, qty `2`) or upload/paste a Lidl JSON/HTML receipt file and immediately see forecasts update in place.
 
 ## Edge Cases
-- Double-tapping **Sync Receipts** is guarded synchronously and coalesces follow-up triggers without overlapping network calls.
+- Double-tapping **Sync Receipts** or **Sign In & Sync** is guarded synchronously and coalesces follow-up triggers without overlapping network calls.
+- Opening a `#pair=` URL fragment saves the paired token obfuscated locally and strips the fragment from `window.location.hash` immediately so it does not linger in browser history.
 - Runs reliably under `4×` slow-CPU throttling (`mobile-slow-cpu`).
 
 ## Acceptance Criteria
-- [ ] Syncing through a mocked GCP proxy URL sends `X-Proxy-Access-Key` when configured, surfaces `401` rejections cleanly, and imports itemized Lidl Plus receipts live in place.
-- [ ] Re-syncing the same receipts imports 0 duplicates.
+- [ ] Mobile Email + Password sign-in supports 2FA code verification (`POST /auth/login` → `mfa_required` → `POST /auth/mfa`), saves the session obfuscated on-device, triggers immediate sync, and survives reload until **Disconnect** is tapped.
+- [ ] When Lidl returns `422 captcha_blocked`, the UI displays a clear non-technical fallback notice with a 1-tap path to fallbacks.
+- [ ] Opening a `#pair=` fragment connects the device, strips the hash immediately, and syncs cleanly.
+- [ ] Syncing through a mocked GCP proxy URL sends `X-Proxy-Access-Key` when configured, surfaces `401` rejections cleanly, handles phase-2 failures with live phase-1 persistence, and re-syncs with 0 duplicates.
 - [ ] MLA `NATIVE`-only response displays the Romanian web-portal diagnostic message cleanly.
-- [ ] Phase-2 sync failure still reflects persisted Phase-1 receipts in the UI and succeeds cleanly on retry.
 - [ ] Pasting Lidl JSON and submitting manual quick-log both update pantry forecasts immediately and survive reload.

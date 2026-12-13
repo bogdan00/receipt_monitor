@@ -263,6 +263,165 @@ export async function exchangePkceCodeWithProxy(
   return { refreshToken, expiresIn: body.expires_in };
 }
 
+export type LidlHeadlessAuthResult =
+  | { status: 'authenticated'; refreshToken: string; expiresIn?: number }
+  | {
+      status: 'mfa_required';
+      mfaSession: string;
+      channel?: string;
+      obfuscatedTarget?: string;
+      message: string;
+    }
+  | { status: 'captcha_blocked'; error: string }
+  | { status: 'invalid_credentials'; error: string }
+  | { status: 'invalid_mfa_code'; error: string }
+  | { status: 'error'; error: string };
+
+async function parseHeadlessAuthResponse(res: Response): Promise<LidlHeadlessAuthResult> {
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await res.json()) as Record<string, unknown>;
+  } catch {
+    // Non-JSON response
+  }
+
+  const status = typeof body.status === 'string' ? body.status : '';
+  const errorText = typeof body.error === 'string' ? body.error : `HTTP ${res.status}`;
+
+  if (res.ok && status === 'authenticated' && typeof body.refreshToken === 'string' && body.refreshToken.trim()) {
+    return {
+      status: 'authenticated',
+      refreshToken: body.refreshToken.trim(),
+      expiresIn: typeof body.expiresIn === 'number' ? body.expiresIn : undefined,
+    };
+  }
+
+  if (res.ok && status === 'mfa_required' && typeof body.mfaSession === 'string' && body.mfaSession.trim()) {
+    return {
+      status: 'mfa_required',
+      mfaSession: body.mfaSession.trim(),
+      channel: typeof body.channel === 'string' ? body.channel : undefined,
+      obfuscatedTarget: typeof body.obfuscatedTarget === 'string' ? body.obfuscatedTarget : undefined,
+      message:
+        typeof body.message === 'string' && body.message
+          ? body.message
+          : 'Enter the 6-digit verification code Lidl sent to your phone or email.',
+    };
+  }
+
+  if (status === 'captcha_blocked' || res.status === 422) {
+    return {
+      status: 'captcha_blocked',
+      error: errorText,
+    };
+  }
+
+  if (status === 'invalid_credentials') {
+    return {
+      status: 'invalid_credentials',
+      error: errorText,
+    };
+  }
+
+  if (status === 'invalid_mfa_code') {
+    return {
+      status: 'invalid_mfa_code',
+      error: errorText,
+    };
+  }
+
+  return {
+    status: 'error',
+    error: errorText,
+  };
+}
+
+export async function loginLidlWithProxy(req: {
+  proxyUrl: string;
+  proxyAccessKey?: string;
+  email: string;
+  password: string;
+  country: string;
+  languageCode?: string;
+  signal?: AbortSignal;
+}): Promise<LidlHeadlessAuthResult> {
+  const baseUrl = resolveProxyBaseUrl(req.proxyUrl);
+  if (!baseUrl) {
+    return {
+      status: 'error',
+      error: 'Sync service URL is not configured. Open Advanced Settings to set it.',
+    };
+  }
+
+  const accessKey = resolveProxyAccessKey(req.proxyAccessKey);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (accessKey) {
+    headers['X-Proxy-Access-Key'] = accessKey;
+  }
+
+  const res = await fetchWithTimeout(
+    `${baseUrl}/auth/login`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        email: req.email.trim(),
+        password: req.password,
+        country: req.country,
+        languageCode: req.languageCode ?? `${req.country.toLowerCase()}-${req.country}`,
+      }),
+      signal: req.signal,
+    },
+    { timeoutMs: DEFAULT_AUTH_FETCH_TIMEOUT_MS, label: 'Lidl Plus sign-in' },
+  );
+
+  return parseHeadlessAuthResponse(res);
+}
+
+export async function submitLidlMfaWithProxy(req: {
+  proxyUrl: string;
+  proxyAccessKey?: string;
+  mfaSession: string;
+  verificationCode: string;
+  signal?: AbortSignal;
+}): Promise<LidlHeadlessAuthResult> {
+  const baseUrl = resolveProxyBaseUrl(req.proxyUrl);
+  if (!baseUrl) {
+    return {
+      status: 'error',
+      error: 'Sync service URL is not configured. Open Advanced Settings to set it.',
+    };
+  }
+
+  const accessKey = resolveProxyAccessKey(req.proxyAccessKey);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (accessKey) {
+    headers['X-Proxy-Access-Key'] = accessKey;
+  }
+
+  const res = await fetchWithTimeout(
+    `${baseUrl}/auth/mfa`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        mfaSession: req.mfaSession,
+        verificationCode: req.verificationCode.trim(),
+      }),
+      signal: req.signal,
+    },
+    { timeoutMs: DEFAULT_AUTH_FETCH_TIMEOUT_MS, label: 'Lidl Plus verification' },
+  );
+
+  return parseHeadlessAuthResponse(res);
+}
+
 function base64UrlEncode(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 1) {

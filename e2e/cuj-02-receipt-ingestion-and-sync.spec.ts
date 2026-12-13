@@ -1,4 +1,5 @@
 import { expect, test } from './fixtures';
+import { buildPairingFragment } from '../src/utils/pairingLink';
 
 const MOCK_PROXY = 'https://mock-proxy.receipt-monitor.test';
 
@@ -146,6 +147,10 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     await page.goto('./');
     await page.getByTestId('tab-sync').click();
 
+    // Non-technical defaults: Advanced settings start collapsed
+    await expect(page.getByTestId('advanced-sync-details')).not.toHaveAttribute('open', '');
+    await page.getByTestId('advanced-sync-toggle').click();
+
     await page.getByTestId('proxy-url-input').fill(MOCK_PROXY);
     await page.getByTestId('proxy-access-key-input').fill('wrong-key');
     await page.getByTestId('refresh-token-input').fill('initial-refresh-token');
@@ -186,10 +191,163 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
 
     // Verify Romania MLA cookie mode surfaces the NATIVE-only diagnostic banner cleanly
     await page.getByTestId('tab-sync').click();
+    await page.getByTestId('advanced-sync-toggle').click();
     await page.getByTestId('sync-mode-select').selectOption('mla_cookie');
     await page.getByTestId('mla-cookie-input').fill('authToken=demo-cookie');
     await page.getByTestId('sync-now-btn').click();
     await expect(page.getByTestId('sync-diagnostics-banner')).toContainText(/NATIVE-only/i);
+  });
+
+  test('completes non-technical mobile Email/Password + 2FA login, remembers session, handles CAPTCHA fallback, and pairs via #pair= fragment', async ({
+    page,
+  }) => {
+    const dayMs = 86_400_000;
+    const now = Date.now();
+    let triggerCaptchaBlock = false;
+
+    await page.route(`${MOCK_PROXY}/**`, async (route) => {
+      const url = route.request().url();
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+
+      if (url.endsWith('/auth/login')) {
+        if (triggerCaptchaBlock) {
+          await route.fulfill({
+            status: 422,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              status: 'captcha_blocked',
+              error: 'Lidl asked for a human security verification check.',
+            }),
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            status: 'mfa_required',
+            mfaSession: 'ephemeral-mfa-session-token',
+            channel: 'phone',
+            obfuscatedTarget: '+40***89',
+            message: 'Enter the 6-digit verification code Lidl sent to +40***89.',
+          }),
+        });
+        return;
+      }
+
+      if (url.endsWith('/auth/mfa')) {
+        expect(body.verificationCode).toBe('654321');
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            status: 'authenticated',
+            refreshToken: 'mobile-saved-refresh-token-77',
+            expiresIn: 3600,
+          }),
+        });
+        return;
+      }
+
+      if (url.endsWith('/sync')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            tickets: [
+              {
+                id: 'RO-MOBILE-1',
+                date: new Date(now - dayMs).toISOString(),
+                storeCode: 'Lidl București Mobile',
+                currency: { code: 'RON' },
+                totalAmount: 13.38,
+                itemsLine: [
+                  {
+                    name: 'PILOS LAPTE 3.5% 1L',
+                    codeInput: '20010011',
+                    quantity: 2,
+                    currentUnitPrice: 6.69,
+                    originalAmount: 13.38,
+                  },
+                ],
+              },
+            ],
+            nativeOnlyCount: 0,
+            totalCount: 1,
+            hasMore: false,
+            nextPage: null,
+            refreshToken: 'mobile-rotated-refresh-token-88',
+            diagnostics: [],
+          }),
+        });
+        return;
+      }
+
+      await route.fulfill({ status: 404, body: '{}' });
+    });
+
+    // Inject mock proxy URL as if pre-configured by production build (zero user config needed!)
+    await page.addInitScript((proxyUrl: string) => {
+      window.__RECEIPT_MONITOR_PROXY_URL__ = proxyUrl;
+    }, MOCK_PROXY);
+
+    await page.goto('./');
+    await page.getByTestId('tab-sync').click();
+
+    // Non-technical phone flow: Email + Password -> 2FA -> Auto-Sync (never opens Advanced!)
+    await expect(page.getByTestId('advanced-sync-details')).not.toHaveAttribute('open', '');
+    await page.getByTestId('lidl-email-input').fill('alex@example.com');
+    await page.getByTestId('lidl-password-input').fill('my-password-123');
+    await page.getByTestId('lidl-login-btn').click();
+
+    // Step 2: 2FA verification step
+    await expect(page.getByTestId('lidl-mfa-step')).toBeVisible();
+    await expect(page.getByTestId('lidl-mfa-step')).toContainText('+40***89');
+    await page.getByTestId('lidl-mfa-input').fill('654321');
+    await page.getByTestId('lidl-mfa-submit-btn').click();
+
+    // Connected + automatic sync completed live in place!
+    await expect(page.getByTestId('lidl-connected-banner')).toBeVisible();
+    await expect(page.getByTestId('sync-success-banner')).toContainText(/imported 1 new/i);
+
+    // Saved refresh token is obfuscated in localStorage (never cleartext, never password)
+    const savedSessionRaw = await page.evaluate(
+      () => window.localStorage.getItem('receipt_monitor.lidl_session_obf') ?? '',
+    );
+    expect(savedSessionRaw.length).toBeGreaterThan(10);
+    expect(savedSessionRaw).not.toContain('mobile-rotated-refresh-token-88');
+    expect(savedSessionRaw).not.toContain('my-password-123');
+
+    // Reloading keeps the phone signed in automatically
+    await page.reload();
+    await page.getByTestId('tab-sync').click();
+    await expect(page.getByTestId('lidl-connected-banner')).toBeVisible();
+
+    // Disconnect clears the saved session and returns to Sign In form
+    await page.getByTestId('disconnect-lidl-btn').click();
+    await expect(page.getByTestId('lidl-email-input')).toBeVisible();
+    const afterDisconnect = await page.evaluate(
+      () => window.localStorage.getItem('receipt_monitor.lidl_session_obf'),
+    );
+    expect(afterDisconnect).toBeNull();
+
+    // CAPTCHA fail-closed fallback -> shows plain-English banner & expands manual setup on tap
+    triggerCaptchaBlock = true;
+    await page.getByTestId('lidl-email-input').fill('alex@example.com');
+    await page.getByTestId('lidl-password-input').fill('my-password-123');
+    await page.getByTestId('lidl-login-btn').click();
+    await expect(page.getByTestId('captcha-fallback-banner')).toBeVisible();
+    await page.getByTestId('open-manual-fallback-btn').click();
+    await expect(page.getByTestId('advanced-sync-details')).toHaveAttribute('open', '');
+
+    // Household #pair= fragment handoff connects device and strips URL hash immediately
+    const pairFragment = buildPairingFragment('paired-phone-token-99', 'RO');
+    expect(pairFragment).not.toContain('paired-phone-token-99');
+    await page.goto(`./${pairFragment}`);
+    await expect(page.getByTestId('pairing-notice-banner')).toBeVisible();
+    await expect(page.getByTestId('lidl-connected-banner')).toBeVisible();
+    const currentHash = await page.evaluate(() => window.location.hash);
+    expect(currentHash).toBe('');
   });
 
   test('imports pasted Lidl JSON and logs manual quick-purchase with reload persistence', async ({

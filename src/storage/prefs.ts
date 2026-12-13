@@ -17,6 +17,8 @@ const KEY_THEME = 'receipt_monitor.theme';
 const KEY_HORIZON = 'receipt_monitor.horizon_days';
 const KEY_PROXY_URL = 'receipt_monitor.proxy_url';
 const KEY_PROXY_ACCESS_KEY = 'receipt_monitor.proxy_key_obf';
+const KEY_LIDL_SESSION = 'receipt_monitor.lidl_session_obf';
+const KEY_REMEMBER_SESSION = 'receipt_monitor.remember_session';
 const KEY_SYNC_MODE = 'receipt_monitor.sync_mode';
 const KEY_COUNTRY = 'receipt_monitor.country';
 
@@ -129,4 +131,45 @@ export function saveProxyAccessKey(key: string): void {
   }
   const encoded = encodeObfuscatedKey(clean);
   safeStorageSet(KEY_PROXY_ACCESS_KEY, JSON.stringify(encoded));
+}
+
+export function loadRememberSessionPref(): boolean {
+  const raw = safeStorageGet(KEY_REMEMBER_SESSION);
+  return raw !== 'false';
+}
+
+export function saveRememberSessionPref(remember: boolean): void {
+  safeStorageSet(KEY_REMEMBER_SESSION, remember ? 'true' : 'false');
+  if (!remember) {
+    clearSavedRefreshToken();
+  }
+}
+
+export function loadSavedRefreshToken(): string {
+  const raw = safeStorageGet(KEY_LIDL_SESSION);
+  if (!raw) return '';
+  try {
+    const parsed = JSON.parse(raw) as ObfuscatedKeyPayload;
+    return decodeObfuscatedKey(parsed);
+  } catch {
+    return '';
+  }
+}
+
+export function saveRefreshToken(token: string): void {
+  const clean = token.trim();
+  if (!clean) {
+    clearSavedRefreshToken();
+    return;
+  }
+  const encoded = encodeObfuscatedKey(clean);
+  safeStorageSet(KEY_LIDL_SESSION, JSON.stringify(encoded));
+}
+
+export function clearSavedRefreshToken(): void {
+  try {
+    window.localStorage.removeItem(KEY_LIDL_SESSION);
+  } catch {
+    // Ignore storage restrictions
+  }
 }
