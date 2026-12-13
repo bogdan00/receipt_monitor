@@ -11,6 +11,8 @@ export const CONSUMED_VAR = E.intVar('consumed');
 export const HORIZON_VAR = E.intVar('horizon');
 export const CUTOFF_VAR = E.intVar('cutoff');
 export const OVERDUE_DAYS_VAR = E.intVar('overdueDays');
+export const MAX_CADENCE_VAR = E.intVar('maxCadence');
+export const AVG_INTERVAL_VAR = E.intVar('avgInterval');
 
 /**
  * Non-negative remaining stock expression: max(0, stock - consumed).
@@ -35,12 +37,31 @@ export const CLAMPED_INACTIVE_CUTOFF_IR: IntExpr = E.iteInt(
 );
 
 /**
+ * Regular staples max cadence clamping:
+ * <= 0 disables frequency filtering (0); positive values clamp to [7, 180] days.
+ */
+export const CLAMPED_MAX_CADENCE_IR: IntExpr = E.iteInt(
+  E.le(MAX_CADENCE_VAR, E.int(0)),
+  E.int(0),
+  E.clamp(MAX_CADENCE_VAR, E.int(7), E.int(180)),
+);
+
+/**
  * Dormancy predicate for an unpinned overdue staple:
  * dormant iff clampedCutoff > 0 AND overdueDays > clampedCutoff.
  */
 export const IS_DORMANT_IR: BoolExpr = E.and(
   E.gt(CLAMPED_INACTIVE_CUTOFF_IR, E.int(0)),
   E.gt(OVERDUE_DAYS_VAR, CLAMPED_INACTIVE_CUTOFF_IR),
+);
+
+/**
+ * Infrequent-staple predicate for an unpinned recurring staple:
+ * infrequent iff clampedMaxCadence > 0 AND avgInterval > clampedMaxCadence.
+ */
+export const IS_INFREQUENT_IR: BoolExpr = E.and(
+  E.gt(CLAMPED_MAX_CADENCE_IR, E.int(0)),
+  E.gt(AVG_INTERVAL_VAR, CLAMPED_MAX_CADENCE_IR),
 );
 
 /**
@@ -86,5 +107,28 @@ export const ACTIVE_OVERDUE_BOUND_PROP: BoolExpr = E.implies(
   E.and(
     E.le(OVERDUE_DAYS_VAR, CLAMPED_INACTIVE_CUTOFF_IR),
     E.le(OVERDUE_DAYS_VAR, E.int(365)),
+  ),
+);
+
+/**
+ * Safety property 6: Clamped max cadence is always 0 (disabled) OR within [7, 180].
+ */
+export const MAX_CADENCE_BOUNDS_PROP: BoolExpr = E.or(
+  E.eq(CLAMPED_MAX_CADENCE_IR, E.int(0)),
+  E.and(
+    E.ge(CLAMPED_MAX_CADENCE_IR, E.int(7)),
+    E.le(CLAMPED_MAX_CADENCE_IR, E.int(180)),
+  ),
+);
+
+/**
+ * Safety property 7: When maxCadence > 0 and avgInterval >= 0, any active (non-infrequent)
+ * recurring staple strictly satisfies avgInterval <= clampedMaxCadence AND avgInterval <= 180.
+ */
+export const ACTIVE_CADENCE_BOUND_PROP: BoolExpr = E.implies(
+  E.not(IS_INFREQUENT_IR),
+  E.and(
+    E.le(AVG_INTERVAL_VAR, CLAMPED_MAX_CADENCE_IR),
+    E.le(AVG_INTERVAL_VAR, E.int(180)),
   ),
 );

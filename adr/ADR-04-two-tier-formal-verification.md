@@ -16,7 +16,7 @@ Adopt the Two-Tier Shared-IR Formal Verification architecture from `dev_practice
    - The **real mounted React hook** (`useSyncCoordinator` via `@testing-library/react` `renderHook`) to close the spec-to-code gap.
 3. **Tier 2 (`npm run test:formal`):** Compile the exact same Shared IR into Z3 SMT queries (`z3ExprCompiler.ts`, `z3Prover.ts`) to prove:
    - Unbounded inductive safety of the sync coordinator for all trace lengths ($n \to \infty$), plus a non-vacuity meta-proof verifying that mutating a guard makes Z3 return `sat`.
-   - Unbounded universal properties ($\forall$) of the forecast math bounds (non-negative remaining stock, purchase monotonicity, shopping-horizon clamping, and configurable max-overdue cutoff clamping & active-overdue bound soundness).
+   - Unbounded universal properties ($\forall$) of the forecast math bounds (non-negative remaining stock, purchase monotonicity, shopping-horizon clamping, max-overdue cutoff clamping & active-overdue bound soundness, and regular-staples max-cadence clamping & active-cadence bound soundness).
 
 ## System Invariants
 - Every `src/formal/specs/*Spec.ts` MUST have a matching Tier 1 test in `src/formal/__tests__/` (enforced by `repoInvariants.test.ts`).

@@ -16,6 +16,7 @@ import {
 const KEY_THEME = 'receipt_monitor.theme';
 const KEY_HORIZON = 'receipt_monitor.horizon_days';
 const KEY_INACTIVE_CUTOFF = 'receipt_monitor.inactive_cutoff_days';
+const KEY_MAX_CADENCE = 'receipt_monitor.max_cadence_days';
 const KEY_PROXY_URL = 'receipt_monitor.proxy_url';
 const KEY_PROXY_ACCESS_KEY = 'receipt_monitor.proxy_key_obf';
 const KEY_LIDL_SESSION = 'receipt_monitor.lidl_session_obf';
@@ -101,6 +102,29 @@ export function loadInactiveCutoffDays(): number {
 export function saveInactiveCutoffDays(days: number): number {
   const clamped = clampInactiveCutoffPreference(days);
   safeStorageSet(KEY_INACTIVE_CUTOFF, String(clamped));
+  return clamped;
+}
+
+export const DEFAULT_MAX_CADENCE_PREF_DAYS = 60;
+
+export function clampMaxCadencePreference(days: number): number {
+  if (!Number.isFinite(days)) return DEFAULT_MAX_CADENCE_PREF_DAYS;
+  const rounded = Math.round(days);
+  if (rounded <= 0) return 0;
+  return Math.max(7, Math.min(180, rounded));
+}
+
+export function loadMaxCadenceDays(): number {
+  const raw = safeStorageGet(KEY_MAX_CADENCE);
+  if (raw === null || raw.trim() === '') return DEFAULT_MAX_CADENCE_PREF_DAYS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return DEFAULT_MAX_CADENCE_PREF_DAYS;
+  return clampMaxCadencePreference(parsed);
+}
+
+export function saveMaxCadenceDays(days: number): number {
+  const clamped = clampMaxCadencePreference(days);
+  safeStorageSet(KEY_MAX_CADENCE, String(clamped));
   return clamped;
 }
 

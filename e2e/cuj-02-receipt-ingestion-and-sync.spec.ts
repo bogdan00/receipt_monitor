@@ -457,6 +457,7 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     await page.getByTestId('tab-sync').click();
     await expect(page.getByTestId('settings-preferences-card')).toBeVisible();
     await page.getByTestId('settings-horizon-select').selectOption('10');
+    await page.getByTestId('settings-cadence-select').selectOption('30');
     await page.getByTestId('settings-cutoff-select').selectOption('60');
     await page.getByTestId('settings-theme-oled-btn').click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'pitch-oled');
@@ -464,6 +465,7 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     // Confirm Preferences stay in sync with Shop tab live
     await page.getByTestId('tab-shop').click();
     await expect(page.getByTestId('horizon-select')).toHaveValue('10');
+    await expect(page.getByTestId('max-cadence-select')).toHaveValue('30');
     await expect(page.getByTestId('inactive-cutoff-select')).toHaveValue('60');
 
     // Return to Settings -> verify App Version, Changelog expansion, and Update Now against real dist/version.json

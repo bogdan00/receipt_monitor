@@ -10,8 +10,10 @@ export interface ShoppingListViewProps {
   forecasts: ProductForecast[];
   horizonDays: number;
   inactiveCutoffDays: number;
+  maxCadenceDays: number;
   onHorizonChange: (days: number) => void;
   onInactiveCutoffChange: (days: number) => void;
+  onMaxCadenceChange: (days: number) => void;
   onToggleChecked: (productKey: string, checked: boolean) => Promise<void>;
   onSelectProduct: (productKey: string) => void;
 }
@@ -25,12 +27,24 @@ const INACTIVE_CUTOFF_OPTIONS: ReadonlyArray<{ value: number; label: string }> =
   { value: 0, label: 'No limit (show all overdue)' },
 ];
 
+const MAX_CADENCE_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 14, label: 'Every 14 days or less (Weekly)' },
+  { value: 30, label: 'Every 30 days or less (Monthly)' },
+  { value: 45, label: 'Every 45 days or less' },
+  { value: 60, label: 'Every 60 days or less (Default)' },
+  { value: 90, label: 'Every 90 days or less (Quarterly)' },
+  { value: 180, label: 'Every 180 days or less' },
+  { value: 0, label: 'All frequencies (No limit)' },
+];
+
 export function ShoppingListView({
   forecasts,
   horizonDays,
   inactiveCutoffDays,
+  maxCadenceDays,
   onHorizonChange,
   onInactiveCutoffChange,
+  onMaxCadenceChange,
   onToggleChecked,
   onSelectProduct,
 }: ShoppingListViewProps) {
@@ -78,7 +92,7 @@ export function ShoppingListView({
           <div>
             <h2 className="section-title">Smart Shopping List</h2>
             <p className="muted-text">
-              Auto-populated with active staples projected to run out within {horizonDays} days.
+              Auto-populated with regular staples projected to run out within {horizonDays} days.
             </p>
           </div>
           <span className="pill pill-info" data-testid="shopping-due-count">
@@ -105,6 +119,24 @@ export function ShoppingListView({
         </div>
 
         <div className="field-group">
+          <label className="field-label" htmlFor="max-cadence-select">
+            Regular Staples Only (Max Days Between Buys)
+          </label>
+          <select
+            id="max-cadence-select"
+            value={maxCadenceDays}
+            onChange={(e) => onMaxCadenceChange(Number(e.target.value))}
+            data-testid="max-cadence-select"
+          >
+            {MAX_CADENCE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="field-group">
           <label className="field-label" htmlFor="inactive-cutoff-select">
             Max Overdue Limit (Hide Older as Inactive)
           </label>
@@ -124,8 +156,8 @@ export function ShoppingListView({
 
         {inactiveCount > 0 && (
           <p className="muted-text" data-testid="shopping-inactive-note">
-            {inactiveCount} older or seasonal {inactiveCount === 1 ? 'item is' : 'items are'} hidden
-            as inactive. Pin any item in Pantry to keep it active.
+            {inactiveCount} infrequent or older {inactiveCount === 1 ? 'item is' : 'items are'}{' '}
+            hidden as inactive. Pin any item in Pantry to keep it active.
           </p>
         )}
 

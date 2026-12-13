@@ -29,6 +29,10 @@ export const DEFAULT_INACTIVE_CUTOFF_DAYS = 90;
 export const MIN_INACTIVE_CUTOFF_DAYS = 14;
 export const MAX_INACTIVE_CUTOFF_DAYS = 365;
 
+export const DEFAULT_MAX_CADENCE_DAYS = 60;
+export const MIN_MAX_CADENCE_DAYS = 7;
+export const MAX_MAX_CADENCE_DAYS = 180;
+
 export interface ForecastOptions {
   /** Reference "now" timestamp in epoch ms */
   nowMs?: number;
@@ -40,6 +44,12 @@ export interface ForecastOptions {
    * the quiet `'inactive'` tier so stale items never exceed the configured overdue cap.
    */
   inactiveCutoffDays?: number;
+  /**
+   * Regular staples cadence limit in days (default 60; 0 disables frequency filtering).
+   * Unpinned staples bought less often than every `maxCadenceDays` (avgIntervalDays > maxCadenceDays,
+   * or single-purchase items unpurchased for > maxCadenceDays) move into `'inactive'`.
+   */
+  maxCadenceDays?: number;
 }
 
 /**
@@ -51,6 +61,17 @@ export function clampInactiveCutoffDays(days: number): number {
   const rounded = Math.round(days);
   if (rounded <= 0) return 0;
   return Math.max(MIN_INACTIVE_CUTOFF_DAYS, Math.min(MAX_INACTIVE_CUTOFF_DAYS, rounded));
+}
+
+/**
+ * Clamps the user-configured regular-staples max cadence (days between buys):
+ * `<= 0` disables frequency filtering (`0`); positive values clamp to `[7, 180]`.
+ */
+export function clampMaxCadenceDays(days: number): number {
+  if (!Number.isFinite(days)) return DEFAULT_MAX_CADENCE_DAYS;
+  const rounded = Math.round(days);
+  if (rounded <= 0) return 0;
+  return Math.max(MIN_MAX_CADENCE_DAYS, Math.min(MAX_MAX_CADENCE_DAYS, rounded));
 }
 
 /**
@@ -69,6 +90,30 @@ export function isDormantStaple(params: {
   if (safeCutoff <= 0) return false;
   const safeOverdue = Number.isFinite(params.overdueDays) ? Math.max(0, params.overdueDays) : 0;
   return safeOverdue > safeCutoff;
+}
+
+/**
+ * Determines whether a staple is purchased too infrequently to show among active
+ * regular staples (avgIntervalDays > maxCadenceDays, or single-purchase items older
+ * than maxCadenceDays). Pinned staples and explicit "Mark Out Now" items stay active.
+ */
+export function isInfrequentStaple(params: {
+  avgIntervalDays: number | null;
+  daysSinceLastPurchase: number;
+  maxCadenceDays: number;
+  pinned: boolean;
+  markedOutAfterPurchase: boolean;
+}): boolean {
+  if (params.pinned || params.markedOutAfterPurchase) return false;
+  const safeMax = clampMaxCadenceDays(params.maxCadenceDays);
+  if (safeMax <= 0) return false;
+  if (params.avgIntervalDays !== null && Number.isFinite(params.avgIntervalDays)) {
+    return params.avgIntervalDays > safeMax;
+  }
+  const safeSince = Number.isFinite(params.daysSinceLastPurchase)
+    ? Math.max(0, params.daysSinceLastPurchase)
+    : 0;
+  return safeSince > safeMax;
 }
 
 /**
@@ -169,6 +214,9 @@ export function computePantryForecasts(
   const horizonDays = options.horizonDays ?? 5;
   const inactiveCutoffDays = clampInactiveCutoffDays(
     options.inactiveCutoffDays ?? DEFAULT_INACTIVE_CUTOFF_DAYS,
+  );
+  const maxCadenceDays = clampMaxCadenceDays(
+    options.maxCadenceDays ?? DEFAULT_MAX_CADENCE_DAYS,
   );
 
   const trackedMap = new Map<string, TrackedProduct>();
@@ -342,19 +390,28 @@ export function computePantryForecasts(
     }
 
     const baseUrgency = computeUrgency(daysRemaining, horizonDays);
+    const daysSinceLastPurchase = Math.max(0, (nowMs - latestEvent.timestampMs) / MS_PER_DAY);
     const overdueDays =
       daysRemaining !== null && Number.isFinite(daysRemaining) && daysRemaining < 0
         ? Math.abs(daysRemaining)
         : 0;
-    const dormant =
+    const pinned = pref?.pinned ?? false;
+    const dormantOverdue =
       baseUrgency === 'overdue' &&
       isDormantStaple({
         overdueDays,
         cutoffDays: inactiveCutoffDays,
-        pinned: pref?.pinned ?? false,
+        pinned,
         markedOutAfterPurchase,
       });
-    const urgency: DepletionUrgency = dormant ? 'inactive' : baseUrgency;
+    const infrequent = isInfrequentStaple({
+      avgIntervalDays,
+      daysSinceLastPurchase,
+      maxCadenceDays,
+      pinned,
+      markedOutAfterPurchase,
+    });
+    const urgency: DepletionUrgency = dormantOverdue || infrequent ? 'inactive' : baseUrgency;
 
     forecasts.push({
       productKey: bucket.canonicalKey,

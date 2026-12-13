@@ -30,6 +30,16 @@ const SETTINGS_OVERDUE_OPTIONS: ReadonlyArray<{ value: number; label: string }> 
   { value: 0, label: 'No limit (show all overdue)' },
 ];
 
+const SETTINGS_CADENCE_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 14, label: 'Every 14 days or less (Weekly)' },
+  { value: 30, label: 'Every 30 days or less (Monthly)' },
+  { value: 45, label: 'Every 45 days or less' },
+  { value: 60, label: 'Every 60 days or less (Default)' },
+  { value: 90, label: 'Every 90 days or less (Quarterly)' },
+  { value: 180, label: 'Every 180 days or less' },
+  { value: 0, label: 'All frequencies (No limit)' },
+];
+
 function getUpdateBannerClass(status: AppUpdateStatus): string {
   if (status === 'updating') return 'banner banner-info';
   if (status === 'up_to_date') return 'banner banner-success';
@@ -47,6 +57,7 @@ export interface SyncViewProps {
   theme: AppThemeId;
   horizonDays: number;
   inactiveCutoffDays: number;
+  maxCadenceDays: number;
   proxyUrl: string;
   proxyAccessKey: string;
   hasBundledAccessKey: boolean;
@@ -58,6 +69,7 @@ export interface SyncViewProps {
   onToggleTheme: () => void;
   onHorizonChange: (days: number) => void;
   onInactiveCutoffChange: (days: number) => void;
+  onMaxCadenceChange: (days: number) => void;
   onExportBackup: () => Promise<string>;
   onProxyUrlChange: (url: string) => void;
   onProxyAccessKeyChange: (key: string) => void;
@@ -98,6 +110,7 @@ export function SyncView({
   theme,
   horizonDays,
   inactiveCutoffDays,
+  maxCadenceDays,
   proxyUrl,
   proxyAccessKey,
   hasBundledAccessKey,
@@ -109,6 +122,7 @@ export function SyncView({
   onToggleTheme,
   onHorizonChange,
   onInactiveCutoffChange,
+  onMaxCadenceChange,
   onExportBackup,
   onProxyUrlChange,
   onProxyAccessKeyChange,
@@ -802,6 +816,24 @@ export function SyncView({
             {[1, 2, 3, 5, 7, 10, 14].map((d) => (
               <option key={d} value={d}>
                 Next {d} {d === 1 ? 'day' : 'days'}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="settings-cadence-select">
+            Regular Staples Only (Max Days Between Buys)
+          </label>
+          <select
+            id="settings-cadence-select"
+            value={maxCadenceDays}
+            onChange={(e) => onMaxCadenceChange(Number(e.target.value))}
+            data-testid="settings-cadence-select"
+          >
+            {SETTINGS_CADENCE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
               </option>
             ))}
           </select>

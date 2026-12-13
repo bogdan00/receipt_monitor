@@ -49,15 +49,16 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await expect(page.getByTestId('pantry-dashboard')).toBeVisible();
   });
 
-  test('sorts overdue staples ascending, caps overdue at configurable limit (default 90d), persists across reload, and restores via Pin', async ({
+  test('sorts overdue staples ascending, caps overdue & max frequency (default 90d / 60d), persists across reload, and restores via Pin', async ({
     page,
   }) => {
     await page.goto('./');
 
-    // Import 3 recurring staples:
-    // - Freshly overdue milk (bought 12d & 7d ago -> 2d overdue -> FIRST)
-    // - Older overdue bread (bought 45d & 40d ago -> 35d overdue -> SECOND)
-    // - Seasonal strawberries (bought 140d & 133d ago -> 126d overdue > 90d -> INACTIVE)
+    // Import 4 recurring staples:
+    // - Freshly overdue milk (bought 12d & 7d ago -> avg 5d, 2d overdue -> FIRST)
+    // - Older overdue bread (bought 45d & 40d ago -> avg 5d, 35d overdue -> SECOND)
+    // - Seasonal strawberries (bought 140d & 133d ago -> avg 7d, 126d overdue > 90d -> INACTIVE)
+    // - Infrequent spice (bought 105d & 5d ago -> avg 100d > 60d max cadence, recently bought -> INACTIVE!)
     const dayMs = 86_400_000;
     const now = Date.now();
     const makeTicket = (id: string, daysAgo: number, name: string, ean: string) => ({
@@ -83,26 +84,49 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
       makeTicket('BREAD-2', 40, 'PAINE RUSTICA 500G', '20099902'),
       makeTicket('MILK-1', 12, 'LAPTE PROASPAT 1L', '20099903'),
       makeTicket('MILK-2', 7, 'LAPTE PROASPAT 1L', '20099903'),
+      makeTicket('SPICE-1', 105, 'CONDIMENT RAR 50G', '20099904'),
+      makeTicket('SPICE-2', 5, 'CONDIMENT RAR 50G', '20099904'),
     ]);
 
     await page.getByTestId('tab-sync').click();
     await page.getByTestId('advanced-sync-toggle').click();
     await page.getByTestId('import-json-textarea').fill(seasonalJson);
     await page.getByTestId('import-json-btn').click();
-    await expect(page.getByTestId('import-feedback')).toContainText(/Imported 6 new receipt/i);
+    await expect(page.getByTestId('import-feedback')).toContainText(/Imported 8 new receipt/i);
 
-    // Default 90d cutoff: milk (2d overdue) appears BEFORE bread (35d overdue); strawberries (126d overdue) hidden!
+    // Default 90d overdue & 60d max cadence:
+    // - Milk (2d overdue) appears BEFORE bread (35d overdue)
+    // - Strawberries (126d overdue) and Spice (100d cadence) are both hidden in Inactive
     await page.getByTestId('tab-shop').click();
     await expect(page.getByTestId('inactive-cutoff-select')).toHaveValue('90');
+    await expect(page.getByTestId('max-cadence-select')).toHaveValue('60');
     await expect(page.getByTestId('shopping-row-ean:20099901')).toHaveCount(0);
-    await expect(page.getByTestId('shopping-inactive-note')).toContainText(/1 older or seasonal/i);
+    await expect(page.getByTestId('shopping-inactive-note')).toContainText(/2 infrequent or older/i);
 
     const shopRowIds = await page
       .locator('[data-testid^="shopping-row-"]')
       .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
     expect(shopRowIds).toEqual(['shopping-row-ean:20099903', 'shopping-row-ean:20099902']);
 
-    // Live in-place switch to "No limit (0)" brings strawberries straight onto Shopping List at the bottom
+    // Verify infrequent 100d spice is hidden in Pantry All under default 60d cadence, visible in Inactive
+    await page.getByTestId('tab-pantry').click();
+    await expect(page.getByTestId('product-card-ean:20099904')).toHaveCount(0);
+    await page.getByTestId('filter-inactive').click();
+    await expect(page.getByTestId('product-card-ean:20099904')).toBeVisible();
+
+    // Switching max cadence to 180d live in Settings immediately restores 100d spice to Pantry All!
+    await page.getByTestId('tab-sync').click();
+    await page.getByTestId('settings-cadence-select').selectOption('180');
+    await page.getByTestId('tab-pantry').click();
+    await page.getByTestId('filter-all').click();
+    await expect(page.getByTestId('product-card-ean:20099904')).toBeVisible();
+
+    // Switching max cadence back to 30d in Shop hides 100d spice again and persists across reload
+    await page.getByTestId('tab-shop').click();
+    await expect(page.getByTestId('max-cadence-select')).toHaveValue('180');
+    await page.getByTestId('max-cadence-select').selectOption('30');
+
+    // Live in-place switch of overdue cutoff to "No limit (0)" brings strawberries straight onto Shopping List at the bottom
     await page.getByTestId('inactive-cutoff-select').selectOption('0');
     await expect(page.getByTestId('shopping-row-ean:20099901')).toBeVisible();
     const shopRowIdsAll = await page
@@ -114,7 +138,7 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
       'shopping-row-ean:20099901',
     ]);
 
-    // Switch to 30 days: hides both 35d bread and 126d strawberries, leaving only 2d milk; persists across reload
+    // Switch overdue cutoff to 30 days: hides both 35d bread and 126d strawberries, leaving only 2d milk; persists across reload
     await page.getByTestId('inactive-cutoff-select').selectOption('30');
     await expect(page.getByTestId('shopping-row-ean:20099901')).toHaveCount(0);
     await expect(page.getByTestId('shopping-row-ean:20099902')).toHaveCount(0);
@@ -123,13 +147,16 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await page.reload();
     await page.getByTestId('tab-shop').click();
     await expect(page.getByTestId('inactive-cutoff-select')).toHaveValue('30');
+    await expect(page.getByTestId('max-cadence-select')).toHaveValue('30');
     await expect(page.getByTestId('shopping-row-ean:20099901')).toHaveCount(0);
 
-    // Pantry Inactive chip shows the hidden staples; pinning strawberries restores it to active alerts immediately
+    // Pantry Inactive chip shows hidden staples; pinning strawberries restores it to active alerts immediately
     await page.getByTestId('tab-pantry').click();
     await expect(page.getByTestId('product-card-ean:20099901')).toHaveCount(0);
+    await expect(page.getByTestId('product-card-ean:20099904')).toHaveCount(0);
     await page.getByTestId('filter-inactive').click();
     await expect(page.getByTestId('product-card-ean:20099901')).toBeVisible();
+    await expect(page.getByTestId('product-card-ean:20099904')).toBeVisible();
     await page.getByTestId('product-card-ean:20099901').click();
     await expect(page.getByTestId('detail-inactive-banner')).toBeVisible();
     await page.getByTestId('toggle-pin-btn').click();
@@ -139,3 +166,4 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await expect(page.getByTestId('shopping-row-ean:20099901')).toBeVisible();
   });
 });
+

@@ -198,4 +198,79 @@ describe('Pantry Depletion Forecasting Engine', () => {
     });
     expect(withPin.find((f) => f.productKey === 'ean:20090001')?.urgency).toBe('overdue');
   });
+
+  it('filters infrequent staples (e.g. bought once every 100d) and stale one-off buys using maxCadenceDays while honoring Pin override', () => {
+    // Frequent milk: bought every 5d (regular staple -> active)
+    const frequentMilk = [
+      makeMilkReceipt('F1', 12, 1, '20080001', 'LAPTE ZILNIC 1L'),
+      makeMilkReceipt('F2', 7, 1, '20080001', 'LAPTE ZILNIC 1L'),
+      makeMilkReceipt('F3', 2, 1, '20080001', 'LAPTE ZILNIC 1L'),
+    ];
+    // Medium-cadence olive oil: bought every 45d (active under 60d default, hidden under 30d)
+    const oliveOil = [
+      makeMilkReceipt('O1', 95, 1, '20080002', 'ULEI MASLINE 1L'),
+      makeMilkReceipt('O2', 50, 1, '20080002', 'ULEI MASLINE 1L'),
+      makeMilkReceipt('O3', 5, 1, '20080002', 'ULEI MASLINE 1L'),
+    ];
+    // Rare spice bought once every 100d (even though bought 5d ago -> hidden under default 60d!)
+    const rareSpice = [
+      makeMilkReceipt('R1', 105, 1, '20080003', 'CONDIMENT RAR 50G'),
+      makeMilkReceipt('R2', 5, 1, '20080003', 'CONDIMENT RAR 50G'),
+    ];
+    // Old one-off purchase from 100d ago (hidden under default 60d!)
+    const oldOneOff = [makeMilkReceipt('U1', 100, 1, '20080004', 'CANAPELE COVRIGI 100G')];
+    // Recent one-off purchase from 6d ago (stays in Learning under default 60d)
+    const recentOneOff = [makeMilkReceipt('U2', 6, 1, '20080005', 'ROSII CHERRY 250G')];
+
+    const allReceipts = [...frequentMilk, ...oliveOil, ...rareSpice, ...oldOneOff, ...recentOneOff];
+
+    // Default maxCadenceDays = 60:
+    const defaultRun = computePantryForecasts(allReceipts, [], [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+    });
+    expect(defaultRun.find((f) => f.productKey === 'ean:20080001')?.urgency).toBe('running_low');
+    expect(defaultRun.find((f) => f.productKey === 'ean:20080002')?.urgency).toBe('stocked');
+    expect(defaultRun.find((f) => f.productKey === 'ean:20080003')?.urgency).toBe('inactive');
+    expect(defaultRun.find((f) => f.productKey === 'ean:20080004')?.urgency).toBe('inactive');
+    expect(defaultRun.find((f) => f.productKey === 'ean:20080005')?.urgency).toBe('insufficient_data');
+
+    // Tightening maxCadenceDays to 30 also moves 45d olive oil to inactive
+    const thirtyDayCadence = computePantryForecasts(allReceipts, [], [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      maxCadenceDays: 30,
+    });
+    expect(thirtyDayCadence.find((f) => f.productKey === 'ean:20080001')?.urgency).toBe('running_low');
+    expect(thirtyDayCadence.find((f) => f.productKey === 'ean:20080002')?.urgency).toBe('inactive');
+    expect(thirtyDayCadence.find((f) => f.productKey === 'ean:20080003')?.urgency).toBe('inactive');
+
+    // Raising maxCadenceDays to 180 or disabling (0) restores rare 100d spice and 100d one-off
+    const disabledCadence = computePantryForecasts(allReceipts, [], [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      maxCadenceDays: 0,
+    });
+    expect(disabledCadence.find((f) => f.productKey === 'ean:20080003')?.urgency).toBe('stocked');
+    expect(disabledCadence.find((f) => f.productKey === 'ean:20080004')?.urgency).toBe('insufficient_data');
+
+    // Pinning rare 100d spice keeps it active even under strict 30d cadence
+    const pinnedSpice: TrackedProduct[] = [
+      {
+        productKey: 'ean:20080003',
+        displayName: 'Condiment Rar 50G',
+        pinned: true,
+        ignored: false,
+        checkedOnShoppingList: false,
+        updatedAt: NOW_MS,
+      },
+    ];
+    const withPinnedSpice = computePantryForecasts(allReceipts, pinnedSpice, [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      maxCadenceDays: 30,
+    });
+    expect(withPinnedSpice.find((f) => f.productKey === 'ean:20080003')?.urgency).toBe('stocked');
+  });
 });
+

@@ -7,12 +7,27 @@ export interface PantryViewProps {
   receiptCount: number;
   shoppingHorizonDays: number;
   inactiveCutoffDays: number;
+  maxCadenceDays: number;
   onSelectProduct: (productKey: string) => void;
   onLoadSampleData: () => Promise<void>;
   onGoToSync: () => void;
 }
 
 type FilterMode = 'all' | 'urgent' | 'stocked' | 'learning' | 'inactive';
+
+function formatInactiveFilterNote(inactiveCutoffDays: number, maxCadenceDays: number): string {
+  const rules: string[] = [];
+  if (maxCadenceDays > 0) {
+    rules.push(`bought less often than every ${maxCadenceDays} days`);
+  }
+  if (inactiveCutoffDays > 0) {
+    rules.push(`overdue by more than ${inactiveCutoffDays} days`);
+  }
+  if (rules.length === 0) {
+    return 'Both frequency and overdue limits are currently off. Adjust them in Settings or Shop.';
+  }
+  return `Items ${rules.join(' or ')}. Tap any item and Pin it to restore active alerts, or adjust limits in Settings.`;
+}
 
 function formatUrgencyBadge(urgency: DepletionUrgency, daysRemaining: number | null): string {
   if (isInactiveUrgency(urgency)) return 'Inactive';
@@ -49,6 +64,7 @@ export function PantryView({
   receiptCount,
   shoppingHorizonDays,
   inactiveCutoffDays,
+  maxCadenceDays,
   onSelectProduct,
   onLoadSampleData,
   onGoToSync,
@@ -217,9 +233,7 @@ export function PantryView({
 
         {filter === 'inactive' && (
           <p className="muted-text" data-testid="inactive-filter-note">
-            {inactiveCutoffDays > 0
-              ? `Items overdue by more than ${inactiveCutoffDays} days. Tap any item and Pin it to restore active alerts, or adjust the limit in Shop.`
-              : 'Max overdue limit is currently off (all overdue items stay active). Adjust it in Shop.'}
+            {formatInactiveFilterNote(inactiveCutoffDays, maxCadenceDays)}
           </p>
         )}
       </div>

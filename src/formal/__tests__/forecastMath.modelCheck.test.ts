@@ -2,23 +2,33 @@ import { describe, expect, it } from 'vitest';
 import { forAll, forAllPairs, forAllTriples } from '../core/algebra';
 import { evalBool, evalInt } from '../core/exprIr';
 import {
+  ACTIVE_CADENCE_BOUND_PROP,
   ACTIVE_OVERDUE_BOUND_PROP,
   CLAMPED_HORIZON_IR,
   CLAMPED_INACTIVE_CUTOFF_IR,
+  CLAMPED_MAX_CADENCE_IR,
   HORIZON_BOUNDS_PROP,
   INACTIVE_CUTOFF_BOUNDS_PROP,
   IS_DORMANT_IR,
+  IS_INFREQUENT_IR,
+  MAX_CADENCE_BOUNDS_PROP,
   MONOTONICITY_PROP,
   REMAINING_BOUNDS_PROP,
   REMAINING_STOCK_IR,
 } from '../specs/forecastMathSpec';
 import {
   clampInactiveCutoffDays,
+  clampMaxCadenceDays,
   computeUrgency,
   isDormantStaple,
+  isInfrequentStaple,
   projectStockDepletion,
 } from '../../domain/forecast';
-import { saveInactiveCutoffDays, saveShoppingHorizonDays } from '../../storage/prefs';
+import {
+  saveInactiveCutoffDays,
+  saveMaxCadenceDays,
+  saveShoppingHorizonDays,
+} from '../../storage/prefs';
 
 describe('Tier 1 Formal Verification: Forecast Math Bounds & Monotonicity (Shared IR + Exhaustive Small-Scope)', () => {
   const STOCKS = [0, 1, 2, 5, 10, 25];
@@ -26,6 +36,8 @@ describe('Tier 1 Formal Verification: Forecast Math Bounds & Monotonicity (Share
   const HORIZONS = [-5, 0, 1, 2, 5, 10, 14, 20, 99];
   const CUTOFFS = [-10, 0, 1, 7, 14, 30, 60, 90, 180, 365, 500];
   const OVERDUE_DAYS = [0, 1, 14, 30, 60, 90, 91, 180, 365, 500];
+  const CADENCES = [-10, 0, 1, 5, 7, 14, 30, 45, 60, 90, 180, 365];
+  const AVG_INTERVALS = [0, 1, 7, 14, 30, 60, 61, 100, 180, 181, 365];
 
   it('verifies production projectStockDepletion matches Shared IR remaining stock across all (stock, consumed) pairs', () => {
     forAllPairs('remaining_stock_conformance', STOCKS, CONSUMED, (stock, consumed) => {
@@ -93,4 +105,29 @@ describe('Tier 1 Formal Verification: Forecast Math Bounds & Monotonicity (Share
       return prodDormant === specDormant;
     });
   });
+
+  it('verifies regular-staples max cadence clamping and infrequency predicate match Shared IR across all (maxCadence, avgInterval) pairs', () => {
+    forAll('max_cadence_clamping', CADENCES, (c) => {
+      const env = { ints: { maxCadence: c }, bools: {} };
+      expect(evalBool(MAX_CADENCE_BOUNDS_PROP, env)).toBe(true);
+      const specClamped = evalInt(CLAMPED_MAX_CADENCE_IR, env);
+      return clampMaxCadenceDays(c) === specClamped && saveMaxCadenceDays(c) === specClamped;
+    });
+
+    const positiveCadences = CADENCES.filter((c) => c > 0);
+    forAllPairs('active_cadence_bound_conformance', positiveCadences, AVG_INTERVALS, (maxCadence, avgInterval) => {
+      const env = { ints: { maxCadence, avgInterval }, bools: {} };
+      expect(evalBool(ACTIVE_CADENCE_BOUND_PROP, env)).toBe(true);
+      const specInfrequent = evalBool(IS_INFREQUENT_IR, env);
+      const prodInfrequent = isInfrequentStaple({
+        avgIntervalDays: avgInterval,
+        daysSinceLastPurchase: 0,
+        maxCadenceDays: maxCadence,
+        pinned: false,
+        markedOutAfterPurchase: false,
+      });
+      return prodInfrequent === specInfrequent;
+    });
+  });
 });
+

@@ -9,9 +9,11 @@ import { describe, expect, it } from 'vitest';
 import { compileBoolToZ3 } from '../core/z3ExprCompiler';
 import { getZ3, proveTheorem } from '../core/z3Prover';
 import {
+  ACTIVE_CADENCE_BOUND_PROP,
   ACTIVE_OVERDUE_BOUND_PROP,
   HORIZON_BOUNDS_PROP,
   INACTIVE_CUTOFF_BOUNDS_PROP,
+  MAX_CADENCE_BOUNDS_PROP,
   MONOTONICITY_PROP,
   REMAINING_BOUNDS_PROP,
 } from '../specs/forecastMathSpec';
@@ -99,4 +101,36 @@ describe('Tier 2 Z3 SMT Proofs: Forecast Math Unbounded Universal Properties', (
     });
     expect(res.status).toBe('proved');
   });
+
+  it('proves max cadence clamping ALWAYS yields 0 (disabled) or [7, 180] for ALL integers in Z', async () => {
+    const z3 = await getZ3();
+    const res = await proveTheorem('max_cadence_bounds', z3, (ctx) => {
+      const maxCadence = ctx.Int.const('maxCadence');
+      return {
+        premises: [],
+        conclusion: compileBoolToZ3(ctx, MAX_CADENCE_BOUNDS_PROP, {
+          ints: { maxCadence },
+          bools: {},
+        }),
+      };
+    });
+    expect(res.status).toBe('proved');
+  });
+
+  it('proves active unpinned recurring staples ALWAYS satisfy avgInterval <= clampedMaxCadence <= 180 for ALL positive maxCadence and non-negative avgInterval', async () => {
+    const z3 = await getZ3();
+    const res = await proveTheorem('active_cadence_bound', z3, (ctx) => {
+      const maxCadence = ctx.Int.const('maxCadence');
+      const avgInterval = ctx.Int.const('avgInterval');
+      return {
+        premises: [maxCadence.gt(ctx.Int.val(0)), avgInterval.ge(ctx.Int.val(0))],
+        conclusion: compileBoolToZ3(ctx, ACTIVE_CADENCE_BOUND_PROP, {
+          ints: { maxCadence, avgInterval },
+          bools: {},
+        }),
+      };
+    });
+    expect(res.status).toBe('proved');
+  });
 });
+

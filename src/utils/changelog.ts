@@ -12,6 +12,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    id: '2026-12-13-regular-staples-frequency',
+    date: '2026-12-13',
+    title: 'Regular Staples Frequency Filter',
+    highlights: [
+      'Added a configurable Regular Staples Only (Max Days Between Buys) filter in Settings & Shop (default 60 days; options from 14 days to No limit).',
+      'Infrequent items (e.g. bought once every 100 days) and old one-off buys automatically move to Inactive so Pantry and Shopping List stay focused on items you buy regularly.',
+    ],
+  },
+  {
     id: '2026-12-13-settings-updates',
     date: '2026-12-13',
     title: 'Reorganized Settings, App Updates & Changelog',

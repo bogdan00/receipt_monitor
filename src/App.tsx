@@ -28,6 +28,7 @@ import {
   clearSavedRefreshToken,
   loadCountryCode,
   loadInactiveCutoffDays,
+  loadMaxCadenceDays,
   loadRememberSessionPref,
   loadSavedProxyAccessKey,
   loadSavedProxyUrl,
@@ -37,6 +38,7 @@ import {
   loadThemePreference,
   saveCountryCode,
   saveInactiveCutoffDays,
+  saveMaxCadenceDays,
   saveProxyAccessKey,
   saveProxyUrl,
   saveRefreshToken,
@@ -94,6 +96,7 @@ export function App() {
   const [inactiveCutoffDays, setInactiveCutoffDays] = useState<number>(() =>
     loadInactiveCutoffDays(),
   );
+  const [maxCadenceDays, setMaxCadenceDays] = useState<number>(() => loadMaxCadenceDays());
   const [proxyUrl, setProxyUrl] = useState<string>(() => resolveProxyBaseUrl(loadSavedProxyUrl()));
   const [proxyAccessKey, setProxyAccessKey] = useState<string>(() => loadSavedProxyAccessKey());
   const [syncMode, setSyncMode] = useState<LidlSyncMode>(() => loadSyncMode());
@@ -359,8 +362,9 @@ export function App() {
       computePantryForecasts(receipts, products, aliases, {
         horizonDays,
         inactiveCutoffDays,
+        maxCadenceDays,
       }),
-    [receipts, products, aliases, horizonDays, inactiveCutoffDays],
+    [receipts, products, aliases, horizonDays, inactiveCutoffDays, maxCadenceDays],
   );
 
   const selectedProduct: ProductForecast | undefined =
@@ -387,6 +391,11 @@ export function App() {
   const handleInactiveCutoffChange = (days: number) => {
     const saved = saveInactiveCutoffDays(days);
     setInactiveCutoffDays(saved);
+  };
+
+  const handleMaxCadenceChange = (days: number) => {
+    const saved = saveMaxCadenceDays(days);
+    setMaxCadenceDays(saved);
   };
 
   const handleProxyUrlChange = (url: string) => {
@@ -682,6 +691,7 @@ export function App() {
                 receiptCount={receipts.length}
                 shoppingHorizonDays={horizonDays}
                 inactiveCutoffDays={inactiveCutoffDays}
+                maxCadenceDays={maxCadenceDays}
                 onSelectProduct={(productKey) =>
                   openOverlay({ kind: 'product', productKey })
                 }
@@ -695,8 +705,10 @@ export function App() {
                 forecasts={forecasts}
                 horizonDays={horizonDays}
                 inactiveCutoffDays={inactiveCutoffDays}
+                maxCadenceDays={maxCadenceDays}
                 onHorizonChange={handleHorizonChange}
                 onInactiveCutoffChange={handleInactiveCutoffChange}
+                onMaxCadenceChange={handleMaxCadenceChange}
                 onToggleChecked={(key, checked) =>
                   handleUpdateProduct(key, { checkedOnShoppingList: checked })
                 }
@@ -727,6 +739,7 @@ export function App() {
                 theme={theme}
                 horizonDays={horizonDays}
                 inactiveCutoffDays={inactiveCutoffDays}
+                maxCadenceDays={maxCadenceDays}
                 proxyUrl={proxyUrl}
                 proxyAccessKey={proxyAccessKey}
                 hasBundledAccessKey={hasBundledProxyAccessKey()}
@@ -738,6 +751,7 @@ export function App() {
                 onToggleTheme={handleToggleTheme}
                 onHorizonChange={handleHorizonChange}
                 onInactiveCutoffChange={handleInactiveCutoffChange}
+                onMaxCadenceChange={handleMaxCadenceChange}
                 onExportBackup={handleExportBackup}
                 onProxyUrlChange={handleProxyUrlChange}
                 onProxyAccessKeyChange={handleProxyAccessKeyChange}
