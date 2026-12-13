@@ -81,6 +81,10 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
               tickets: [{ id: 'T-NEW' }, { id: 'T-OLD' }],
             });
           }
+          if (url.endsWith('/api/v2/RO/tickets/T-NEW')) {
+            // Simulate v2 returning summary without items -> handler automatically falls back to v3
+            return jsonResponse({ id: 'T-NEW', date: '2026-12-07T10:00:00Z', totalAmount: 13.38 });
+          }
           if (url.endsWith('/api/v3/RO/tickets/T-NEW')) {
             expect(hdrs.App).toBe('com.lidlplus.app');
             return jsonResponse({
@@ -102,6 +106,7 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
     expect(body.refreshToken).toBe('rt-2');
     expect(body.hasMore).toBe(false);
     expect(fetchedUrls.some((u) => u.includes('T-OLD'))).toBe(false);
+    expect(fetchedUrls.some((u) => u.includes('/api/v2/RO/tickets/T-NEW'))).toBe(true);
     expect(fetchedUrls.some((u) => u.includes('/api/v3/RO/tickets/T-NEW'))).toBe(true);
   });
 
@@ -410,7 +415,7 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
               tickets: [{ id: 'T-FLAKY' }],
             });
           }
-          if (url.endsWith('/api/v3/RO/tickets/T-FLAKY')) {
+          if (url.endsWith('/api/v2/RO/tickets/T-FLAKY')) {
             detailAttempts += 1;
             if (detailAttempts === 1) {
               return new Response('Service temporarily unavailable', { status: 503 });

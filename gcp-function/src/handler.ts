@@ -490,6 +490,28 @@ async function handleLidlPlusSync(
     unknownRecords.push({ id, rec: rec as Record<string, unknown> });
   }
 
+  const hasReceiptContent = (obj: Record<string, unknown> | null | undefined): boolean => {
+    if (!obj || typeof obj !== 'object') return false;
+    const nested =
+      typeof obj.ticket === 'object' && obj.ticket !== null
+        ? (obj.ticket as Record<string, unknown>)
+        : null;
+    const candidates = nested ? [obj, nested] : [obj];
+    for (const c of candidates) {
+      for (const key of ['itemsLine', 'items', 'lines', 'articles', 'products', 'ticketLines']) {
+        const val = c[key];
+        if (Array.isArray(val) && val.length > 0) return true;
+      }
+      for (const htmlKey of ['htmlPrintedReceipt', 'html', 'printedReceipt']) {
+        const val = c[htmlKey];
+        if (typeof val === 'string' && val.trim().length > 0) return true;
+      }
+    }
+    return false;
+  };
+
+  const schemaDiagnostics: string[] = [];
+
   const fetchSingleDetail = async (
     id: string,
     rec: Record<string, unknown>,
@@ -498,55 +520,91 @@ async function handleLidlPlusSync(
     | { ok: false; id: string; reason: string; circuitOpen: boolean }
   > => {
     const encodedId = encodeURIComponent(id);
+    const v2Url = `https://tickets.lidlplus.com/api/v2/${opts.country}/tickets/${encodedId}`;
     const v3Url = `https://tickets.lidlplus.com/api/v3/${opts.country}/tickets/${encodedId}`;
-    let outcome = await executeWithRetryAndHysteresis(
+
+    // Try v2 first (canonical structured itemsLine[] endpoint for RO & EU),
+    // then v3 if v2 fails OR returns no items/HTML.
+    let bestData: Record<string, unknown> | null = null;
+    let lastError = '';
+    let lastCircuitOpen = false;
+    let v2Status: number | string = 'none';
+    let v3Status: number | string = 'skipped';
+
+    const v2Outcome = await executeWithRetryAndHysteresis(
+      () => boundedFetch(fetchImpl, v2Url, { method: 'GET', headers: apiHeaders }, opts.timeoutMs),
+      breaker,
+      opts.retryPolicy,
+      `Lidl ticket v2 (${id})`,
+    );
+
+    if (v2Outcome.ok) {
+      v2Status = v2Outcome.response.status;
+      const parsedV2 = await parseJsonBodySafe<Record<string, unknown>>(
+        v2Outcome.response,
+        `Lidl ticket v2 (${id})`,
+      );
+      if (parsedV2.ok) {
+        bestData = parsedV2.data;
+        if (hasReceiptContent(bestData)) {
+          return { ok: true, ticket: { ...rec, ...bestData, id } };
+        }
+      } else {
+        lastError = parsedV2.error;
+      }
+    } else {
+      v2Status = v2Outcome.response?.status ?? 'err';
+      lastError = v2Outcome.error;
+      lastCircuitOpen = v2Outcome.circuitOpen;
+      if (v2Outcome.circuitOpen) {
+        return { ok: false, id, reason: lastError, circuitOpen: true };
+      }
+    }
+
+    const v3Outcome = await executeWithRetryAndHysteresis(
       () => boundedFetch(fetchImpl, v3Url, { method: 'GET', headers: apiHeaders }, opts.timeoutMs),
       breaker,
       opts.retryPolicy,
       `Lidl ticket v3 (${id})`,
     );
 
-    // If v3 returns a non-retryable 404/405/410, fall back to v2 detail endpoint cleanly
-    if (
-      !outcome.ok &&
-      !outcome.retryable &&
-      outcome.response &&
-      (outcome.response.status === 404 ||
-        outcome.response.status === 405 ||
-        outcome.response.status === 410)
-    ) {
-      const v2Url = `https://tickets.lidlplus.com/api/v2/${opts.country}/tickets/${encodedId}`;
-      outcome = await executeWithRetryAndHysteresis(
-        () => boundedFetch(fetchImpl, v2Url, { method: 'GET', headers: apiHeaders }, opts.timeoutMs),
-        breaker,
-        opts.retryPolicy,
-        `Lidl ticket v2 (${id})`,
+    if (v3Outcome.ok) {
+      v3Status = v3Outcome.response.status;
+      const parsedV3 = await parseJsonBodySafe<Record<string, unknown>>(
+        v3Outcome.response,
+        `Lidl ticket v3 (${id})`,
       );
+      if (parsedV3.ok) {
+        if (hasReceiptContent(parsedV3.data) || !bestData) {
+          bestData = parsedV3.data;
+        }
+      } else {
+        lastError = parsedV3.error;
+      }
+    } else {
+      v3Status = v3Outcome.response?.status ?? 'err';
+      if (!bestData) {
+        lastError = v3Outcome.error;
+        lastCircuitOpen = v3Outcome.circuitOpen;
+      }
     }
 
-    if (!outcome.ok) {
-      return {
-        ok: false,
-        id,
-        reason: outcome.error,
-        circuitOpen: outcome.circuitOpen,
-      };
+    if (bestData) {
+      if (!hasReceiptContent(bestData) && schemaDiagnostics.length === 0) {
+        const keys = Object.keys(bestData).slice(0, 15).join(', ');
+        schemaDiagnostics.push(
+          `Lidl ${opts.country} ticket detail (v2=${v2Status}, v3=${v3Status}) returned keys [${keys}] without itemsLine or htmlPrintedReceipt.`,
+        );
+      }
+      return { ok: true, ticket: { ...rec, ...bestData, id } };
     }
 
-    const parsedDetail = await parseJsonBodySafe<Record<string, unknown>>(
-      outcome.response,
-      `Lidl ticket (${id})`,
-    );
-    if (!parsedDetail.ok) {
-      return {
-        ok: false,
-        id,
-        reason: parsedDetail.error,
-        circuitOpen: false,
-      };
-    }
-
-    return { ok: true, ticket: { ...rec, ...parsedDetail.data, id } };
+    return {
+      ok: false,
+      id,
+      reason: lastError || `Lidl ticket detail failed (v2=${v2Status}, v3=${v3Status})`,
+      circuitOpen: lastCircuitOpen,
+    };
   };
 
   // Adaptive concurrency with hysteresis: 5 when closed, 1 probe at a time when half_open
@@ -612,7 +670,7 @@ async function handleLidlPlusSync(
     };
   }
 
-  const diagnostics: string[] = [];
+  const diagnostics: string[] = [...schemaDiagnostics];
   if (failedDetails.length > 0) {
     diagnostics.push(
       `${failedDetails.length} receipt(s) could not be fetched due to temporary Lidl API errors (${failedDetails[0].reason}). Tap Sync Receipts again to retry the remaining receipts.`,

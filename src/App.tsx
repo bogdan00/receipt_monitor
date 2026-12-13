@@ -237,11 +237,13 @@ export function App() {
 
       try {
         while (hasMore && currentPage <= MAX_PAGES) {
-          // Always re-read fresh known IDs from IndexedDB before each batch/retry
+          // Always re-read fresh known IDs from IndexedDB before each batch/retry.
+          // In lidl_plus mode, only skip receipts that already have parsed line items so
+          // previously summary-only receipts automatically upgrade on the next sync.
           const freshSnapshot = await loadAllData();
-          const knownIds = freshSnapshot.receipts.flatMap((r) =>
-            r.sourceId ? [r.sourceId, r.id] : [r.id],
-          );
+          const knownIds = freshSnapshot.receipts
+            .filter((r) => activeMode !== 'lidl_plus' || r.items.length > 0)
+            .flatMap((r) => (r.sourceId ? [r.sourceId, r.id] : [r.id]));
 
           const batch = await fetchProxySyncBatch(
             {

@@ -179,4 +179,33 @@ describe('Lidl receipt parsers (Lidl Plus JSON, Lidl RO MLA, HTML & sparse schem
     expect(items[1].barcode).toBe('20010022');
     expect(items[1].unitPrice).toBe(12.49);
   });
+
+  it('parses Romanian 2-line HTML receipts (product name line followed by qty x price total line) and nested ticket wrappers', () => {
+    const roHtml = `
+      <div><span>LIDL DISCOUNT SRL</span></div>
+      <div><span>PILOS LAPTE 3.5% 1L</span></div>
+      <div><span>2,000 BUC x 6,69</span><span>13,38 B</span></div>
+      <div><span>BANANE CAL I</span></div>
+      <div><span>0,850 KG x 7,99</span><span>6,79 B</span></div>
+      <div><span>TOTAL 20,17</span></div>
+    `;
+    const wrapped = parseLidlPlusTicket(
+      {
+        id: 'RO-WRAP-1',
+        ticket: {
+          date: '2026-12-10T12:00:00Z',
+          htmlPrintedReceipt: roHtml,
+        },
+      },
+      'lidl_plus_api',
+      1_700_000_000_000,
+    );
+    expect(wrapped.items).toHaveLength(2);
+    expect(wrapped.items[0].displayName).toBe('Pilos Lapte 3.5% 1L');
+    expect(wrapped.items[0].quantity).toBe(2);
+    expect(wrapped.items[0].lineTotal).toBe(13.38);
+    expect(wrapped.items[1].isWeight).toBe(true);
+    expect(wrapped.items[1].quantity).toBe(0.85);
+    expect(wrapped.items[1].lineTotal).toBe(6.79);
+  });
 });

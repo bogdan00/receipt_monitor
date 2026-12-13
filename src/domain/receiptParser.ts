@@ -141,41 +141,34 @@ export function parseHtmlPrintedReceipt(html: string): ReceiptItem[] {
     return items;
   }
 
-  // Strategy 1: Structured Lidl HTML receipt spans (article classes without data-art-description)
-  const structuredArticleRegex =
-    /<span[^>]*class="[^"]*\barticle\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi;
+  // Strategy 1: Convert HTML blocks to lines WITHOUT splitting sibling inline <span> cells
+  const plain = html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:div|tr|p|li|pre)>/gi, '\n')
+    .replace(/<\/(?:td|th)>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
   const textLines: string[] = [];
-
-  if (structuredArticleRegex.test(html)) {
-    const lineRegex = /<(?:div|tr|p|span)[^>]*>([\s\S]*?)<\/(?:div|tr|p|span)>/gi;
-    let m: RegExpExecArray | null;
-    while ((m = lineRegex.exec(html)) !== null) {
-      const stripped = m[1].replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
-      if (stripped) textLines.push(stripped);
-    }
-  } else {
-    const plain = html
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/(?:div|tr|p|li)>/gi, '\n')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&amp;/gi, '&');
-    for (const line of plain.split('\n')) {
-      const trimmed = line.replace(/\s+/g, ' ').trim();
-      if (trimmed) textLines.push(trimmed);
-    }
+  for (const line of plain.split('\n')) {
+    const trimmed = line.replace(/\s+/g, ' ').trim();
+    if (trimmed) textLines.push(trimmed);
   }
 
   let pendingQty = 1;
   let pendingUnitPrice = 0;
   let pendingWeight = false;
+  let pendingName: string | null = null;
 
   for (const line of textLines) {
     // Skip summary/footer lines
-    if (/^(total|tva|card|numerar|rest|bon fiscal|cif|cui|subtotal|plata)/i.test(line)) {
+    if (/^(total|tva|card|numerar|rest|bon fiscal|cif|cui|subtotal|plata|lidl\s+discount|sc\s+lidl)/i.test(line)) {
       pendingQty = 1;
       pendingUnitPrice = 0;
       pendingWeight = false;
+      pendingName = null;
       continue;
     }
 
@@ -190,6 +183,35 @@ export function parseHtmlPrintedReceipt(html: string): ReceiptItem[] {
         prev.discount = Math.round((prev.discount + discVal) * 100) / 100;
         prev.lineTotal = Math.max(0, Math.round((prev.lineTotal - discVal) * 100) / 100);
       }
+      pendingName = null;
+      continue;
+    }
+
+    // Romanian 2-line format (name on previous line, qty x unitPrice + total on this line):
+    // e.g., "2,000 BUC x 6,69   13,38 B" or "0,745 KG x 7,99  5,95 B"
+    const qtyWithTotalMatch = line.match(
+      /^(\d+(?:[.,]\d+)?)\s*(kg|buc|l|g|x)?\s*[x×*]\s*(\d+[.,]\d{2})\s+(\d+[.,]\d{2})(?:\s*(?:RON|LEI|[A-D]))?$/i,
+    );
+    if (qtyWithTotalMatch && pendingName) {
+      const qtyVal = parseLocaleNumber(qtyWithTotalMatch[1]) || 1;
+      const isWeightVal = (qtyWithTotalMatch[2] ?? '').toLowerCase() === 'kg';
+      const unitVal = parseLocaleNumber(qtyWithTotalMatch[3]);
+      const totalVal = parseLocaleNumber(qtyWithTotalMatch[4]);
+      if (totalVal > 0) {
+        items.push(
+          buildReceiptItem(items.length, pendingName, {
+            quantity: qtyVal,
+            isWeight: isWeightVal,
+            unitPrice: unitVal > 0 ? unitVal : totalVal / qtyVal,
+            lineTotal: totalVal,
+            discount: 0,
+          }),
+        );
+      }
+      pendingName = null;
+      pendingQty = 1;
+      pendingUnitPrice = 0;
+      pendingWeight = false;
       continue;
     }
 
@@ -219,10 +241,39 @@ export function parseHtmlPrintedReceipt(html: string): ReceiptItem[] {
             discount: 0,
           }),
         );
+        pendingName = null;
         pendingQty = 1;
         pendingUnitPrice = 0;
         pendingWeight = false;
+        continue;
       }
+    }
+
+    // Standalone price line following a product name line (e.g. "13,98 B")
+    const priceOnlyMatch = line.match(/^(\d+[.,]\d{2})(?:\s*(?:RON|LEI|[A-D]))?$/i);
+    if (priceOnlyMatch && pendingName) {
+      const totalVal = parseLocaleNumber(priceOnlyMatch[1]);
+      if (totalVal > 0) {
+        items.push(
+          buildReceiptItem(items.length, pendingName, {
+            quantity: pendingQty,
+            isWeight: pendingWeight,
+            unitPrice: pendingUnitPrice > 0 ? pendingUnitPrice : totalVal / pendingQty,
+            lineTotal: totalVal,
+            discount: 0,
+          }),
+        );
+      }
+      pendingName = null;
+      pendingQty = 1;
+      pendingUnitPrice = 0;
+      pendingWeight = false;
+      continue;
+    }
+
+    // Candidate product name line for 2-line Romanian fiscal receipt format
+    if (/[a-zA-ZăâîșțĂÂÎȘȚ]{3,}/.test(line) && !/^\d{2}[./-]\d{2}[./-]\d{2,4}/.test(line)) {
+      pendingName = line;
     }
   }
 
@@ -230,13 +281,19 @@ export function parseHtmlPrintedReceipt(html: string): ReceiptItem[] {
 }
 
 /**
- * Parses a single Lidl Plus mobile API ticket JSON object (`tickets.lidlplus.com/api/v2/RO/tickets/{id}`).
+ * Parses a single Lidl Plus mobile API ticket JSON object (`tickets.lidlplus.com/api/v2` or `v3`).
  */
 export function parseLidlPlusTicket(
-  raw: Record<string, unknown>,
+  rawInput: Record<string, unknown>,
   source: ReceiptSource,
   now: number,
 ): Receipt {
+  // Unwrap nested `ticket` wrapper if an endpoint returns `{ ticket: { itemsLine, ... } }`
+  const raw: Record<string, unknown> =
+    typeof rawInput.ticket === 'object' && rawInput.ticket !== null && !Array.isArray(rawInput.ticket)
+      ? { ...rawInput, ...(rawInput.ticket as Record<string, unknown>) }
+      : rawInput;
+
   const fallbackIso = new Date(now).toISOString();
   const sourceId = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : undefined;
   const purchasedAt = toIsoDate(raw.date ?? raw.purchasedAt, fallbackIso);
@@ -257,11 +314,14 @@ export function parseLidlPlusTicket(
         : 'RON';
 
   let items: ReceiptItem[] = [];
-  const rawLines = Array.isArray(raw.itemsLine)
-    ? raw.itemsLine
-    : Array.isArray(raw.items)
-      ? raw.items
-      : [];
+  const rawLines =
+    (Array.isArray(raw.itemsLine) && raw.itemsLine) ||
+    (Array.isArray(raw.items) && raw.items) ||
+    (Array.isArray(raw.lines) && raw.lines) ||
+    (Array.isArray(raw.articles) && raw.articles) ||
+    (Array.isArray(raw.products) && raw.products) ||
+    (Array.isArray(raw.ticketLines) && raw.ticketLines) ||
+    [];
 
   if (rawLines.length > 0) {
     items = rawLines
@@ -303,8 +363,18 @@ export function parseLidlPlusTicket(
           discount,
         });
       });
-  } else if (typeof raw.htmlPrintedReceipt === 'string' && raw.htmlPrintedReceipt.trim()) {
-    items = parseHtmlPrintedReceipt(raw.htmlPrintedReceipt);
+  } else {
+    const htmlSource =
+      (typeof raw.htmlPrintedReceipt === 'string' && raw.htmlPrintedReceipt.trim()
+        ? raw.htmlPrintedReceipt
+        : typeof raw.html === 'string' && raw.html.trim()
+          ? raw.html
+          : typeof raw.printedReceipt === 'string' && raw.printedReceipt.trim()
+            ? raw.printedReceipt
+            : '');
+    if (htmlSource) {
+      items = parseHtmlPrintedReceipt(htmlSource);
+    }
   }
 
   const computedTotal = items.reduce((acc, it) => acc + it.lineTotal, 0);
