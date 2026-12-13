@@ -65,19 +65,23 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
         },
       },
       {
-        fetchImpl: async (url) => {
+        fetchImpl: async (url, init) => {
           fetchedUrls.push(url);
+          const hdrs = (init?.headers ?? {}) as Record<string, string>;
           if (url.includes('/connect/token')) {
             return jsonResponse({ access_token: 'at-1', refresh_token: 'rt-2' });
           }
           if (url.includes('pageNumber=1')) {
+            expect(hdrs.App).toBe('com.lidlplus.app');
+            expect(hdrs.Country).toBe('RO');
             return jsonResponse({
               totalCount: 2,
               size: 25,
               tickets: [{ id: 'T-NEW' }, { id: 'T-OLD' }],
             });
           }
-          if (url.endsWith('/tickets/T-NEW')) {
+          if (url.endsWith('/api/v3/RO/tickets/T-NEW')) {
+            expect(hdrs.App).toBe('com.lidlplus.app');
             return jsonResponse({
               id: 'T-NEW',
               date: '2026-12-07T10:00:00Z',
@@ -97,6 +101,7 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
     expect(body.refreshToken).toBe('rt-2');
     expect(body.hasMore).toBe(false);
     expect(fetchedUrls.some((u) => u.includes('T-OLD'))).toBe(false);
+    expect(fetchedUrls.some((u) => u.includes('/api/v3/RO/tickets/T-NEW'))).toBe(true);
   });
 
   it('flags Romanian MLA web NATIVE-only (isHtml=false) receipts with actionable diagnostics', async () => {

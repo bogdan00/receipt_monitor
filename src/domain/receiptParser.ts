@@ -99,7 +99,49 @@ export function parseHtmlPrintedReceipt(html: string): ReceiptItem[] {
   if (!html || !html.trim()) return [];
   const items: ReceiptItem[] = [];
 
-  // Strategy 1: Structured Lidl HTML receipt spans (data-art-description / article classes)
+  // Strategy 0: Lidl Plus v3 structured article spans with data-art-* attributes
+  const dataArtSpanRegex = /<span\b([^>]*\bdata-art-description\s*=\s*["'][^"']+["'][^>]*)>/gi;
+  let attrMatch: RegExpExecArray | null;
+  while ((attrMatch = dataArtSpanRegex.exec(html)) !== null) {
+    const attrs = attrMatch[1];
+    const readAttr = (name: string): string => {
+      const m = attrs.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, 'i'));
+      return m
+        ? m[1]
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .trim()
+        : '';
+    };
+    const rawName = readAttr('data-art-description');
+    if (!rawName) continue;
+    const barcode = readAttr('data-art-id') || undefined;
+    const rawQty = readAttr('data-art-quantity');
+    const qty = parseLocaleNumber(rawQty || '1') || 1;
+    const unitPrice = parseLocaleNumber(readAttr('data-unit-price') || '0');
+    const lineTotal =
+      parseLocaleNumber(readAttr('data-art-price') || readAttr('data-line-total') || '0') ||
+      Math.round(unitPrice * qty * 100) / 100;
+    const isWeight = /\bkg\b/i.test(rawQty) || (qty > 0 && qty < 1 && !Number.isInteger(qty));
+    items.push(
+      buildReceiptItem(items.length, rawName, {
+        barcode,
+        quantity: qty,
+        isWeight,
+        unitPrice,
+        lineTotal,
+        discount: 0,
+      }),
+    );
+  }
+  if (items.length > 0) {
+    return items;
+  }
+
+  // Strategy 1: Structured Lidl HTML receipt spans (article classes without data-art-description)
   const structuredArticleRegex =
     /<span[^>]*class="[^"]*\barticle\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi;
   const textLines: string[] = [];

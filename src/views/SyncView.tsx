@@ -279,6 +279,8 @@ export function SyncView({
       onAuthenticatedAndSync(result.refreshToken, rememberSession);
       setCallbackInput('');
       setPkceFeedback('Connected to Lidl Plus! Syncing your receipts now.');
+      setAdvancedOpen(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setPkceFeedback(err instanceof Error ? err.message : String(err));
     } finally {

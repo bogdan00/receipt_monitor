@@ -162,4 +162,21 @@ describe('Lidl receipt parsers (Lidl Plus JSON, Lidl RO MLA, HTML & sparse schem
     expect(r.items[0].unit).toBe('L');
     expect(r.items[0].quantity).toBe(3);
   });
+
+  it('extracts structured items from Lidl Plus v3 data-art-description HTML spans', () => {
+    const v3Html = `
+      <div class="ticket">
+        <span class="article" data-art-description="PILOS LAPTE 3.5% 1L" data-art-id="20010011" data-art-quantity="2" data-unit-price="6,69">PILOS LAPTE</span>
+        <span class="article" data-art-description="OUA PROASPETE 10 BUC" data-art-id="20010022" data-art-quantity="1" data-unit-price="12,49">OUA</span>
+      </div>
+    `;
+    const items = parseHtmlPrintedReceipt(v3Html);
+    expect(items).toHaveLength(2);
+    expect(items[0].barcode).toBe('20010011');
+    expect(items[0].quantity).toBe(2);
+    expect(items[0].unitPrice).toBe(6.69);
+    expect(items[0].lineTotal).toBe(13.38);
+    expect(items[1].barcode).toBe('20010022');
+    expect(items[1].unitPrice).toBe(12.49);
+  });
 });

@@ -343,6 +343,8 @@ async function handleLidlPlusSync(
       headers: {
         Authorization: LIDL_NATIVE_BASIC_AUTH,
         'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+        'User-Agent': 'LidlPlus/17.0.5 Android okhttp/4.12.0',
       },
       body: new URLSearchParams({
         grant_type: 'refresh_token',
@@ -353,11 +355,18 @@ async function handleLidlPlusSync(
   );
 
   if (!tokenRes.ok) {
+    let oauthReason = '';
+    try {
+      const errJson = (await tokenRes.json()) as { error?: string; error_description?: string };
+      oauthReason = errJson.error_description || errJson.error || '';
+    } catch {
+      // Ignore non-JSON body
+    }
     return {
       status: 401,
       headers: { ...cors, 'Content-Type': 'application/json' },
       body: {
-        error: `Lidl Plus refresh_token rejected (HTTP ${tokenRes.status}). Re-authenticate via PKCE login.`,
+        error: `Lidl Plus refresh_token rejected (HTTP ${tokenRes.status}${oauthReason ? `: ${oauthReason}` : ''}). Re-authenticate via PKCE login.`,
       },
     };
   }
@@ -377,21 +386,31 @@ async function handleLidlPlusSync(
 
   const apiHeaders: Record<string, string> = {
     Authorization: `Bearer ${accessToken}`,
-    'App-Version': '999.99.9',
-    'Operating-System': 'iOS',
-    App: 'com.lidl.eci.lidlplus',
+    Country: opts.country,
     'Accept-Language': opts.languageCode,
+    'App-Version': '17.0.5',
+    'Operating-System': 'Android',
+    App: 'com.lidlplus.app',
     Accept: 'application/json',
+    'User-Agent': 'LidlPlus/17.0.5 Android okhttp/4.12.0',
   };
 
   // Step 2: Fetch one page of receipt summaries
-  const listUrl = `https://tickets.lidlplus.com/api/v2/${opts.country}/tickets?pageNumber=${opts.page}`;
+  const listUrl = `https://tickets.lidlplus.com/api/v2/${opts.country}/tickets?pageNumber=${opts.page}&onlyFavorite=false`;
   const listRes = await boundedFetch(fetchImpl, listUrl, { method: 'GET', headers: apiHeaders }, opts.timeoutMs);
   if (!listRes.ok) {
+    let snippet = '';
+    try {
+      snippet = (await listRes.text()).replace(/\s+/g, ' ').trim().slice(0, 140);
+    } catch {
+      // Ignore body read error
+    }
     return {
       status: 502,
       headers: { ...cors, 'Content-Type': 'application/json' },
-      body: { error: `Lidl Plus ticket list returned HTTP ${listRes.status}.` },
+      body: {
+        error: `Lidl Plus ticket list returned HTTP ${listRes.status}${snippet ? ` (${snippet})` : ''}.`,
+      },
     };
   }
 
@@ -405,9 +424,10 @@ async function handleLidlPlusSync(
   const records = listJson.tickets ?? listJson.records ?? listJson.items ?? [];
   const totalCount = listJson.totalCount ?? records.length;
 
-  // Step 3: Fetch itemized details ONLY for unknown ticket IDs
+  // Step 3: Fetch itemized details ONLY for unknown ticket IDs (bounded concurrency = 5)
   const tickets: Array<Record<string, unknown>> = [];
   let hitKnown = false;
+  const unknownRecords: Array<{ id: string; rec: Record<string, unknown> }> = [];
 
   for (const rec of records) {
     const id = rec.id;
@@ -416,18 +436,43 @@ async function handleLidlPlusSync(
       hitKnown = true;
       continue;
     }
+    unknownRecords.push({ id, rec: rec as Record<string, unknown> });
+  }
 
-    const detailUrl = `https://tickets.lidlplus.com/api/v2/${opts.country}/tickets/${encodeURIComponent(id)}`;
-    const detailRes = await boundedFetch(
-      fetchImpl,
-      detailUrl,
-      { method: 'GET', headers: apiHeaders },
-      opts.timeoutMs,
-    );
-    if (detailRes.ok) {
-      const detailJson = (await detailRes.json()) as Record<string, unknown>;
-      tickets.push({ ...rec, ...detailJson, id });
+  const fetchSingleDetail = async (id: string, rec: Record<string, unknown>) => {
+    try {
+      const encodedId = encodeURIComponent(id);
+      const v3Url = `https://tickets.lidlplus.com/api/v3/${opts.country}/tickets/${encodedId}`;
+      let detailRes = await boundedFetch(
+        fetchImpl,
+        v3Url,
+        { method: 'GET', headers: apiHeaders },
+        opts.timeoutMs,
+      );
+      if (!detailRes.ok) {
+        const v2Url = `https://tickets.lidlplus.com/api/v2/${opts.country}/tickets/${encodedId}`;
+        detailRes = await boundedFetch(
+          fetchImpl,
+          v2Url,
+          { method: 'GET', headers: apiHeaders },
+          opts.timeoutMs,
+        );
+      }
+      if (detailRes.ok) {
+        const detailJson = (await detailRes.json()) as Record<string, unknown>;
+        return { ...rec, ...detailJson, id };
+      }
+    } catch {
+      // Keep summary record if detail endpoint fails transiently so receipt is not silently lost
     }
+    return { ...rec, id };
+  };
+
+  const CONCURRENCY = 5;
+  for (let i = 0; i < unknownRecords.length; i += CONCURRENCY) {
+    const chunk = unknownRecords.slice(i, i + CONCURRENCY);
+    const resolved = await Promise.all(chunk.map((item) => fetchSingleDetail(item.id, item.rec)));
+    tickets.push(...resolved);
   }
 
   const pageSize = listJson.size ?? (records.length || 25);
