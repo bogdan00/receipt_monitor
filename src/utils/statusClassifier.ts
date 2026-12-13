@@ -124,6 +124,14 @@ export function classifyDepletionUrgency(
         sortRank: 4,
         isActionable: false,
       };
+    case 'inactive':
+      return {
+        label: 'Inactive / Seasonal',
+        shortLabel: 'Inactive',
+        tone: 'neutral',
+        sortRank: 5,
+        isActionable: false,
+      };
     default:
       return assertNever(resolved, {
         label: 'Learning Pattern',
@@ -152,6 +160,26 @@ export function isDueForShoppingList(
     case 'running_low':
     case 'stocked':
       return daysRemaining !== null && daysRemaining <= horizonDays;
+    case 'inactive':
+    case 'insufficient_data':
+      return false;
+    default:
+      return assertNever(resolved, false);
+  }
+}
+
+/**
+ * Exhaustively determines whether a staple is currently in the dormant/seasonal inactive tier.
+ */
+export function isInactiveUrgency(urgency: DepletionUrgency | undefined): boolean {
+  const resolved: DepletionUrgency = urgency ?? 'insufficient_data';
+  switch (resolved) {
+    case 'inactive':
+      return true;
+    case 'overdue':
+    case 'out_soon':
+    case 'running_low':
+    case 'stocked':
     case 'insufficient_data':
       return false;
     default:

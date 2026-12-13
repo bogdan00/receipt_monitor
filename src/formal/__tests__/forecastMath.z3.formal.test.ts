@@ -9,7 +9,9 @@ import { describe, expect, it } from 'vitest';
 import { compileBoolToZ3 } from '../core/z3ExprCompiler';
 import { getZ3, proveTheorem } from '../core/z3Prover';
 import {
+  DORMANCY_THRESHOLD_SOUNDNESS_PROP,
   HORIZON_BOUNDS_PROP,
+  INACTIVE_CUTOFF_BOUNDS_PROP,
   MONOTONICITY_PROP,
   REMAINING_BOUNDS_PROP,
 } from '../specs/forecastMathSpec';
@@ -60,6 +62,37 @@ describe('Tier 2 Z3 SMT Proofs: Forecast Math Unbounded Universal Properties', (
         premises: [],
         conclusion: compileBoolToZ3(ctx, HORIZON_BOUNDS_PROP, {
           ints: { horizon },
+          bools: {},
+        }),
+      };
+    });
+    expect(res.status).toBe('proved');
+  });
+
+  it('proves inactive cutoff clamping ALWAYS yields 0 (disabled) or [14, 365] for ALL integers in Z', async () => {
+    const z3 = await getZ3();
+    const res = await proveTheorem('inactive_cutoff_bounds', z3, (ctx) => {
+      const cutoff = ctx.Int.const('cutoff');
+      return {
+        premises: [],
+        conclusion: compileBoolToZ3(ctx, INACTIVE_CUTOFF_BOUNDS_PROP, {
+          ints: { cutoff },
+          bools: {},
+        }),
+      };
+    });
+    expect(res.status).toBe('proved');
+  });
+
+  it('proves dormancy threshold is ALWAYS >= clampedCutoff and >= 4 * interval for ALL positive cutoffs and non-negative intervals', async () => {
+    const z3 = await getZ3();
+    const res = await proveTheorem('dormancy_threshold_soundness', z3, (ctx) => {
+      const cutoff = ctx.Int.const('cutoff');
+      const interval = ctx.Int.const('interval');
+      return {
+        premises: [cutoff.gt(ctx.Int.val(0)), interval.ge(ctx.Int.val(0))],
+        conclusion: compileBoolToZ3(ctx, DORMANCY_THRESHOLD_SOUNDNESS_PROP, {
+          ints: { cutoff, interval },
           bools: {},
         }),
       };

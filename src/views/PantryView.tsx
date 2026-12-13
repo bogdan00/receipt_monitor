@@ -1,19 +1,21 @@
 import { useMemo, useState } from 'react';
 import type { DepletionUrgency, ProductForecast } from '../types/models';
-import { classifyDepletionUrgency } from '../utils/statusClassifier';
+import { classifyDepletionUrgency, isInactiveUrgency } from '../utils/statusClassifier';
 
 export interface PantryViewProps {
   forecasts: ProductForecast[];
   receiptCount: number;
   shoppingHorizonDays: number;
+  inactiveCutoffDays: number;
   onSelectProduct: (productKey: string) => void;
   onLoadSampleData: () => Promise<void>;
   onGoToSync: () => void;
 }
 
-type FilterMode = 'all' | 'urgent' | 'stocked' | 'learning';
+type FilterMode = 'all' | 'urgent' | 'stocked' | 'learning' | 'inactive';
 
-function formatDaysLabel(daysRemaining: number | null): string {
+function formatUrgencyBadge(urgency: DepletionUrgency, daysRemaining: number | null): string {
+  if (isInactiveUrgency(urgency)) return 'Inactive';
   if (daysRemaining === null) return 'Need 2+ buys';
   if (daysRemaining <= -1) return `${Math.abs(Math.round(daysRemaining))}d overdue`;
   if (daysRemaining <= 0) return 'Out today';
@@ -26,8 +28,16 @@ function formatQty(qty: number, unit: string): string {
   return `${rounded} ${unit}`;
 }
 
-function matchesFilter(urgency: DepletionUrgency, filter: FilterMode): boolean {
-  if (filter === 'all') return true;
+function matchesFilter(
+  urgency: DepletionUrgency,
+  filter: FilterMode,
+  hasSearchQuery: boolean,
+): boolean {
+  if (filter === 'inactive') return isInactiveUrgency(urgency);
+  if (filter === 'all') {
+    // Keep default All view focused on active staples; searching still surfaces inactive items
+    return hasSearchQuery || !isInactiveUrgency(urgency);
+  }
   const meta = classifyDepletionUrgency(urgency);
   if (filter === 'urgent') return meta.isActionable;
   if (filter === 'stocked') return urgency === 'stocked';
@@ -38,6 +48,7 @@ export function PantryView({
   forecasts,
   receiptCount,
   shoppingHorizonDays,
+  inactiveCutoffDays,
   onSelectProduct,
   onLoadSampleData,
   onGoToSync,
@@ -49,10 +60,11 @@ export function PantryView({
 
   const visibleForecasts = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const hasQuery = q.length > 0;
     return forecasts.filter((item) => {
       if (!showIgnored && item.ignored) return false;
-      if (!matchesFilter(item.urgency, filter)) return false;
-      if (q) {
+      if (!matchesFilter(item.urgency, filter, hasQuery)) return false;
+      if (hasQuery) {
         const hay = `${item.displayName} ${item.category} ${item.barcodes.join(' ')}`.toLowerCase();
         return hay.includes(q);
       }
@@ -68,12 +80,20 @@ export function PantryView({
   const stats = useMemo(() => {
     let urgent = 0;
     let stocked = 0;
+    let inactive = 0;
     for (const item of activeForecasts) {
       const meta = classifyDepletionUrgency(item.urgency);
       if (meta.isActionable) urgent += 1;
       else if (item.urgency === 'stocked') stocked += 1;
+      else if (isInactiveUrgency(item.urgency)) inactive += 1;
     }
-    return { urgent, stocked, total: activeForecasts.length };
+    return {
+      urgent,
+      stocked,
+      inactive,
+      activeTotal: activeForecasts.length - inactive,
+      total: activeForecasts.length,
+    };
   }, [activeForecasts]);
 
   const handleLoadSample = async () => {
@@ -117,6 +137,8 @@ export function PantryView({
     );
   }
 
+  const inactiveChipLabel = stats.inactive > 0 ? `Inactive (${stats.inactive})` : 'Inactive';
+
   return (
     <div className="card-stack" data-testid="pantry-dashboard">
       <div className="kpi-grid">
@@ -134,9 +156,9 @@ export function PantryView({
         </div>
         <div className="kpi-box">
           <div className="kpi-value" data-testid="kpi-total-count">
-            {stats.total}
+            {stats.activeTotal}
           </div>
-          <div className="kpi-label">Tracked Items</div>
+          <div className="kpi-label">Active Items</div>
         </div>
       </div>
 
@@ -167,6 +189,7 @@ export function PantryView({
                 ['urgent', 'Need Soon'],
                 ['stocked', 'Stocked'],
                 ['learning', 'Learning'],
+                ['inactive', inactiveChipLabel],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -191,6 +214,14 @@ export function PantryView({
             {showIgnored ? 'Hide ignored' : 'Show ignored'}
           </button>
         </div>
+
+        {filter === 'inactive' && (
+          <p className="muted-text" data-testid="inactive-filter-note">
+            {inactiveCutoffDays > 0
+              ? `Items unpurchased for over ${inactiveCutoffDays} days (or 4× their usual cadence). Tap any item and Pin it to restore active alerts, or adjust the cutoff in Shop.`
+              : 'Inactive aging is currently off (all overdue items stay active). Adjust it in Shop.'}
+          </p>
+        )}
       </div>
 
       <div className="card-stack" data-testid="pantry-list">
@@ -228,7 +259,7 @@ export function PantryView({
                     </div>
                   </div>
                   <span className={`pill pill-${meta.tone}`} data-testid="urgency-badge">
-                    {formatDaysLabel(item.daysRemaining)}
+                    {formatUrgencyBadge(item.urgency, item.daysRemaining)}
                   </span>
                 </div>
 

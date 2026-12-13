@@ -1,19 +1,36 @@
 import { useMemo, useState } from 'react';
 import type { ProductForecast } from '../types/models';
-import { classifyDepletionUrgency, isDueForShoppingList } from '../utils/statusClassifier';
+import {
+  classifyDepletionUrgency,
+  isDueForShoppingList,
+  isInactiveUrgency,
+} from '../utils/statusClassifier';
 
 export interface ShoppingListViewProps {
   forecasts: ProductForecast[];
   horizonDays: number;
+  inactiveCutoffDays: number;
   onHorizonChange: (days: number) => void;
+  onInactiveCutoffChange: (days: number) => void;
   onToggleChecked: (productKey: string, checked: boolean) => Promise<void>;
   onSelectProduct: (productKey: string) => void;
 }
 
+const INACTIVE_CUTOFF_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 30, label: '30 days without buying' },
+  { value: 60, label: '60 days without buying' },
+  { value: 90, label: '90 days without buying (Default)' },
+  { value: 180, label: '6 months without buying' },
+  { value: 365, label: '1 year without buying' },
+  { value: 0, label: 'Never hide (show all overdue)' },
+];
+
 export function ShoppingListView({
   forecasts,
   horizonDays,
+  inactiveCutoffDays,
   onHorizonChange,
+  onInactiveCutoffChange,
   onToggleChecked,
   onSelectProduct,
 }: ShoppingListViewProps) {
@@ -27,6 +44,11 @@ export function ShoppingListView({
           isDueForShoppingList(item.urgency, item.daysRemaining, horizonDays),
       ),
     [forecasts, horizonDays],
+  );
+
+  const inactiveCount = useMemo(
+    () => forecasts.filter((item) => !item.ignored && isInactiveUrgency(item.urgency)).length,
+    [forecasts],
   );
 
   const uncheckedCount = dueItems.filter((i) => !i.checkedOnShoppingList).length;
@@ -56,7 +78,7 @@ export function ShoppingListView({
           <div>
             <h2 className="section-title">Smart Shopping List</h2>
             <p className="muted-text">
-              Auto-populated with staples projected to run out within {horizonDays} days.
+              Auto-populated with active staples projected to run out within {horizonDays} days.
             </p>
           </div>
           <span className="pill pill-info" data-testid="shopping-due-count">
@@ -81,6 +103,31 @@ export function ShoppingListView({
             ))}
           </select>
         </div>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="inactive-cutoff-select">
+            Hide Inactive / Seasonal Items After
+          </label>
+          <select
+            id="inactive-cutoff-select"
+            value={inactiveCutoffDays}
+            onChange={(e) => onInactiveCutoffChange(Number(e.target.value))}
+            data-testid="inactive-cutoff-select"
+          >
+            {INACTIVE_CUTOFF_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {inactiveCount > 0 && (
+          <p className="muted-text" data-testid="shopping-inactive-note">
+            {inactiveCount} older or seasonal {inactiveCount === 1 ? 'item is' : 'items are'} hidden
+            as inactive. Pin any item in Pantry to keep it active.
+          </p>
+        )}
 
         <div className="row-between">
           <button

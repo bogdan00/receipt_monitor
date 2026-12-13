@@ -25,11 +25,67 @@ const MIN_INTERVAL_DAYS = 0.5;
 const MAX_INTERVAL_DAYS = 180;
 const SAME_DAY_MERGE_WINDOW_MS = 12 * 3_600_000;
 
+export const DEFAULT_INACTIVE_CUTOFF_DAYS = 90;
+export const MIN_INACTIVE_CUTOFF_DAYS = 14;
+export const MAX_INACTIVE_CUTOFF_DAYS = 365;
+export const INACTIVE_INTERVAL_MULTIPLIER = 4;
+
 export interface ForecastOptions {
   /** Reference "now" timestamp in epoch ms */
   nowMs?: number;
   /** Shopping horizon in days (default 5) */
   horizonDays?: number;
+  /**
+   * Dormant/seasonal recency cutoff in days (default 90; 0 disables dormancy aging).
+   * Unpinned staples unpurchased longer than `max(cutoffDays, 4 * avgIntervalDays)`
+   * move from Overdue into the quiet `'inactive'` tier.
+   */
+  inactiveCutoffDays?: number;
+}
+
+/**
+ * Clamps the user-configured inactive cutoff days:
+ * `<= 0` disables dormancy aging (`0`); positive values clamp to `[14, 365]`.
+ */
+export function clampInactiveCutoffDays(days: number): number {
+  if (!Number.isFinite(days)) return DEFAULT_INACTIVE_CUTOFF_DAYS;
+  const rounded = Math.round(days);
+  if (rounded <= 0) return 0;
+  return Math.max(MIN_INACTIVE_CUTOFF_DAYS, Math.min(MAX_INACTIVE_CUTOFF_DAYS, rounded));
+}
+
+/**
+ * Computes the effective dormancy threshold in days: `max(clampedCutoff, avgIntervalDays * 4)`.
+ * Returns `Infinity` when dormancy aging is disabled (`cutoffDays <= 0`).
+ */
+export function computeDormancyThresholdDays(
+  cutoffDays: number,
+  avgIntervalDays: number | null,
+): number {
+  const safeCutoff = clampInactiveCutoffDays(cutoffDays);
+  if (safeCutoff <= 0) return Number.POSITIVE_INFINITY;
+  const safeInterval =
+    avgIntervalDays !== null && Number.isFinite(avgIntervalDays) && avgIntervalDays > 0
+      ? avgIntervalDays
+      : 0;
+  return Math.max(safeCutoff, safeInterval * INACTIVE_INTERVAL_MULTIPLIER);
+}
+
+/**
+ * Determines whether an overdue staple has aged out into the dormant/seasonal `'inactive'` tier.
+ * Pinned staples and staples explicitly marked "Out Now" after their last purchase stay active.
+ */
+export function isDormantStaple(params: {
+  daysSinceLastPurchase: number;
+  avgIntervalDays: number | null;
+  cutoffDays: number;
+  pinned: boolean;
+  markedOutAfterPurchase: boolean;
+}): boolean {
+  if (params.pinned || params.markedOutAfterPurchase) return false;
+  const threshold = computeDormancyThresholdDays(params.cutoffDays, params.avgIntervalDays);
+  if (!Number.isFinite(threshold)) return false;
+  return params.daysSinceLastPurchase > threshold;
 }
 
 /**
@@ -128,6 +184,9 @@ export function computePantryForecasts(
 ): ProductForecast[] {
   const nowMs = options.nowMs ?? Date.now();
   const horizonDays = options.horizonDays ?? 5;
+  const inactiveCutoffDays = clampInactiveCutoffDays(
+    options.inactiveCutoffDays ?? DEFAULT_INACTIVE_CUTOFF_DAYS,
+  );
 
   const trackedMap = new Map<string, TrackedProduct>();
   for (const tp of trackedProducts) {
@@ -299,7 +358,18 @@ export function computePantryForecasts(
       }
     }
 
-    const urgency = computeUrgency(daysRemaining, horizonDays);
+    const baseUrgency = computeUrgency(daysRemaining, horizonDays);
+    const daysSinceLastPurchase = Math.max(0, (nowMs - latestEvent.timestampMs) / MS_PER_DAY);
+    const dormant =
+      baseUrgency === 'overdue' &&
+      isDormantStaple({
+        daysSinceLastPurchase,
+        avgIntervalDays,
+        cutoffDays: inactiveCutoffDays,
+        pinned: pref?.pinned ?? false,
+        markedOutAfterPurchase,
+      });
+    const urgency: DepletionUrgency = dormant ? 'inactive' : baseUrgency;
 
     forecasts.push({
       productKey: bucket.canonicalKey,

@@ -29,6 +29,7 @@ export type DepletionUrgency =
   | 'out_soon'
   | 'running_low'
   | 'stocked'
+  | 'inactive'
   | 'insufficient_data';
 
 export type ForecastConfidence = 'high' | 'medium' | 'low';

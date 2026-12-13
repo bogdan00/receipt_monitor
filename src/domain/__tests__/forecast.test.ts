@@ -115,4 +115,63 @@ describe('Pantry Depletion Forecasting Engine', () => {
     expect(f.daysRemaining).toBeNull();
     expect(f.predictedRunoutDate).toBeNull();
   });
+
+  it('ages long-unpurchased recurring staples into inactive according to configurable cutoff, respecting 4x interval floor and overrides', () => {
+    // Summer strawberries bought every 7 days, last bought 130 days ago (4 * 7 = 28d < 90d cutoff -> inactive at 90d)
+    const seasonalReceipts = [
+      makeMilkReceipt('S1', 144, 1, '20090001', 'CAPSUNI PROASPETE 500G'),
+      makeMilkReceipt('S2', 137, 1, '20090001', 'CAPSUNI PROASPETE 500G'),
+      makeMilkReceipt('S3', 130, 1, '20090001', 'CAPSUNI PROASPETE 500G'),
+    ];
+    // Slow-cadence olive oil bought every 45 days, last bought 100 days ago (4 * 45 = 180d > 100d -> stays overdue!)
+    const slowReceipts = [
+      makeMilkReceipt('O1', 190, 1, '20090002', 'ULEI MASLINE 1L'),
+      makeMilkReceipt('O2', 145, 1, '20090002', 'ULEI MASLINE 1L'),
+      makeMilkReceipt('O3', 100, 1, '20090002', 'ULEI MASLINE 1L'),
+    ];
+    const allReceipts = [...seasonalReceipts, ...slowReceipts];
+
+    // Default 90d cutoff: strawberries become inactive, slow olive oil stays overdue (100d <= 180d)
+    const defaultRun = computePantryForecasts(allReceipts, [], [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      inactiveCutoffDays: 90,
+    });
+    expect(defaultRun.find((f) => f.productKey === 'ean:20090001')?.urgency).toBe('inactive');
+    expect(defaultRun.find((f) => f.productKey === 'ean:20090002')?.urgency).toBe('overdue');
+
+    // Raising cutoff to 180d keeps strawberries active (130d <= 180d)
+    const longerCutoff = computePantryForecasts(allReceipts, [], [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      inactiveCutoffDays: 180,
+    });
+    expect(longerCutoff.find((f) => f.productKey === 'ean:20090001')?.urgency).toBe('overdue');
+
+    // Disabling cutoff (0) keeps everything overdue
+    const disabledCutoff = computePantryForecasts(allReceipts, [], [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      inactiveCutoffDays: 0,
+    });
+    expect(disabledCutoff.find((f) => f.productKey === 'ean:20090001')?.urgency).toBe('overdue');
+
+    // Pinning an inactive staple restores it to active overdue even with 30d cutoff
+    const pinnedTracked: TrackedProduct[] = [
+      {
+        productKey: 'ean:20090001',
+        displayName: 'Capsuni Proaspete 500G',
+        pinned: true,
+        ignored: false,
+        checkedOnShoppingList: false,
+        updatedAt: NOW_MS,
+      },
+    ];
+    const withPin = computePantryForecasts(allReceipts, pinnedTracked, [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      inactiveCutoffDays: 30,
+    });
+    expect(withPin.find((f) => f.productKey === 'ean:20090001')?.urgency).toBe('overdue');
+  });
 });

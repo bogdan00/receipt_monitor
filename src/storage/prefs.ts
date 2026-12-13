@@ -15,6 +15,7 @@ import {
 
 const KEY_THEME = 'receipt_monitor.theme';
 const KEY_HORIZON = 'receipt_monitor.horizon_days';
+const KEY_INACTIVE_CUTOFF = 'receipt_monitor.inactive_cutoff_days';
 const KEY_PROXY_URL = 'receipt_monitor.proxy_url';
 const KEY_PROXY_ACCESS_KEY = 'receipt_monitor.proxy_key_obf';
 const KEY_LIDL_SESSION = 'receipt_monitor.lidl_session_obf';
@@ -77,6 +78,29 @@ export function loadShoppingHorizonDays(): number {
 export function saveShoppingHorizonDays(days: number): number {
   const clamped = Math.max(1, Math.min(14, Math.round(days)));
   safeStorageSet(KEY_HORIZON, String(clamped));
+  return clamped;
+}
+
+export const DEFAULT_INACTIVE_CUTOFF_PREF_DAYS = 90;
+
+export function clampInactiveCutoffPreference(days: number): number {
+  if (!Number.isFinite(days)) return DEFAULT_INACTIVE_CUTOFF_PREF_DAYS;
+  const rounded = Math.round(days);
+  if (rounded <= 0) return 0;
+  return Math.max(14, Math.min(365, rounded));
+}
+
+export function loadInactiveCutoffDays(): number {
+  const raw = safeStorageGet(KEY_INACTIVE_CUTOFF);
+  if (raw === null || raw.trim() === '') return DEFAULT_INACTIVE_CUTOFF_PREF_DAYS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return DEFAULT_INACTIVE_CUTOFF_PREF_DAYS;
+  return clampInactiveCutoffPreference(parsed);
+}
+
+export function saveInactiveCutoffDays(days: number): number {
+  const clamped = clampInactiveCutoffPreference(days);
+  safeStorageSet(KEY_INACTIVE_CUTOFF, String(clamped));
   return clamped;
 }
 

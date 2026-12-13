@@ -27,6 +27,7 @@ import {
 import {
   clearSavedRefreshToken,
   loadCountryCode,
+  loadInactiveCutoffDays,
   loadRememberSessionPref,
   loadSavedProxyAccessKey,
   loadSavedProxyUrl,
@@ -35,6 +36,7 @@ import {
   loadSyncMode,
   loadThemePreference,
   saveCountryCode,
+  saveInactiveCutoffDays,
   saveProxyAccessKey,
   saveProxyUrl,
   saveRefreshToken,
@@ -83,6 +85,9 @@ export function App() {
 
   const [theme, setTheme] = useState<AppThemeId>(() => loadThemePreference());
   const [horizonDays, setHorizonDays] = useState<number>(() => loadShoppingHorizonDays());
+  const [inactiveCutoffDays, setInactiveCutoffDays] = useState<number>(() =>
+    loadInactiveCutoffDays(),
+  );
   const [proxyUrl, setProxyUrl] = useState<string>(() => resolveProxyBaseUrl(loadSavedProxyUrl()));
   const [proxyAccessKey, setProxyAccessKey] = useState<string>(() => loadSavedProxyAccessKey());
   const [syncMode, setSyncMode] = useState<LidlSyncMode>(() => loadSyncMode());
@@ -316,8 +321,12 @@ export function App() {
   });
 
   const forecasts = useMemo(
-    () => computePantryForecasts(receipts, products, aliases, { horizonDays }),
-    [receipts, products, aliases, horizonDays],
+    () =>
+      computePantryForecasts(receipts, products, aliases, {
+        horizonDays,
+        inactiveCutoffDays,
+      }),
+    [receipts, products, aliases, horizonDays, inactiveCutoffDays],
   );
 
   const selectedProduct: ProductForecast | undefined =
@@ -339,6 +348,11 @@ export function App() {
   const handleHorizonChange = (days: number) => {
     const saved = saveShoppingHorizonDays(days);
     setHorizonDays(saved);
+  };
+
+  const handleInactiveCutoffChange = (days: number) => {
+    const saved = saveInactiveCutoffDays(days);
+    setInactiveCutoffDays(saved);
   };
 
   const handleProxyUrlChange = (url: string) => {
@@ -605,6 +619,7 @@ export function App() {
                 forecasts={forecasts}
                 receiptCount={receipts.length}
                 shoppingHorizonDays={horizonDays}
+                inactiveCutoffDays={inactiveCutoffDays}
                 onSelectProduct={(productKey) =>
                   openOverlay({ kind: 'product', productKey })
                 }
@@ -617,7 +632,9 @@ export function App() {
               <ShoppingListView
                 forecasts={forecasts}
                 horizonDays={horizonDays}
+                inactiveCutoffDays={inactiveCutoffDays}
                 onHorizonChange={handleHorizonChange}
+                onInactiveCutoffChange={handleInactiveCutoffChange}
                 onToggleChecked={(key, checked) =>
                   handleUpdateProduct(key, { checkedOnShoppingList: checked })
                 }

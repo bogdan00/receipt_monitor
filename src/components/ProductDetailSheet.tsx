@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ProductAlias, ProductForecast } from '../types/models';
-import { classifyDepletionUrgency } from '../utils/statusClassifier';
+import { classifyDepletionUrgency, isInactiveUrgency } from '../utils/statusClassifier';
 
 export interface ProductDetailSheetProps {
   product: ProductForecast;
@@ -121,6 +121,15 @@ export function ProductDetailSheet({
             {product.predictedRunoutDate ? ` • Out ~${product.predictedRunoutDate}` : ''}
           </span>
         </div>
+
+        {isInactiveUrgency(product.urgency) && (
+          <div className="banner banner-info" data-testid="detail-inactive-banner">
+            <span>
+              Not bought recently, so this item is paused from alerts and your Shopping List. Tap{' '}
+              <strong>Pin Staple</strong> or <strong>Bought Today</strong> to reactivate it.
+            </span>
+          </div>
+        )}
 
         {/* Quick Stock Actions */}
         <div className="two-col-grid">
