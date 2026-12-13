@@ -196,6 +196,53 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     await page.getByTestId('mla-cookie-input').fill('authToken=demo-cookie');
     await page.getByTestId('sync-now-btn').click();
     await expect(page.getByTestId('sync-diagnostics-banner')).toContainText(/NATIVE-only/i);
+
+    // Regression guard: a stored 0-item summary receipt (RO-MLA-NATIVE-1) MUST NOT be sent in
+    // knownIds during lidl_plus sync, so it automatically upgrades with full items on resync.
+    let seenKnownIdsOnUpgrade: string[] = [];
+    await page.unroute(`${MOCK_PROXY}/**`);
+    await page.route(`${MOCK_PROXY}/**`, async (route) => {
+      const body = route.request().postDataJSON() as { knownIds: string[] };
+      seenKnownIdsOnUpgrade = body.knownIds;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          tickets: [
+            {
+              id: 'RO-MLA-NATIVE-1',
+              date: new Date(now - dayMs).toISOString(),
+              storeCode: 'Lidl RO Upgraded',
+              currency: { code: 'RON' },
+              totalAmount: 12.49,
+              itemsLine: [
+                {
+                  name: 'OUA PROASPETE 10 BUC',
+                  codeInput: '20010077',
+                  quantity: 1,
+                  currentUnitPrice: 12.49,
+                  originalAmount: 12.49,
+                },
+              ],
+            },
+          ],
+          nativeOnlyCount: 0,
+          totalCount: 1,
+          hasMore: false,
+          nextPage: null,
+          refreshToken: 'rotated-refresh-token-3',
+          diagnostics: [],
+        }),
+      });
+    });
+
+    await page.getByTestId('sync-mode-select').selectOption('lidl_plus');
+    await page.getByTestId('sync-now-btn').click();
+    await expect(page.getByTestId('sync-success-banner')).toContainText(/imported 1 new/i);
+    expect(seenKnownIdsOnUpgrade).not.toContain('RO-MLA-NATIVE-1');
+    expect(seenKnownIdsOnUpgrade).not.toContain('lidl-RO-MLA-NATIVE-1');
+    await page.getByTestId('tab-pantry').click();
+    await expect(page.getByTestId('product-card-ean:20010077')).toBeVisible();
   });
 
   test('completes non-technical mobile Email/Password + 2FA login, remembers session, handles CAPTCHA fallback, and pairs via #pair= fragment', async ({

@@ -339,6 +339,236 @@ export function SyncView({
     }
   };
 
+  const renderConnectionBody = () => {
+    if (isConnectedLidlPlus) {
+      return (
+        <div className="card-stack">
+          <div className="banner banner-success" data-testid="lidl-connected-banner">
+            <strong>Connected to Lidl Plus ({country})</strong>
+            <span>
+              {rememberSession
+                ? 'Your session is saved privately on this device and renews automatically when you sync.'
+                : 'Connected for this session only.'}
+            </span>
+          </div>
+
+          <div className="row-between">
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ flex: 1 }}
+              disabled={isSyncBusy}
+              onClick={onTriggerSync}
+              data-testid="sync-now-btn"
+            >
+              {isSyncBusy ? 'Syncing…' : 'Sync Receipts'}
+            </button>
+            {isSyncBusy && (
+              <button
+                type="button"
+                className="btn-subtle"
+                onClick={onCancelSync}
+                data-testid="cancel-sync-btn"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+
+          <div className="two-col-grid">
+            <button
+              type="button"
+              className="btn-subtle"
+              onClick={() => void handlePairAnotherPhone()}
+              data-testid="pair-device-btn"
+            >
+              Pair Another Phone
+            </button>
+            <button
+              type="button"
+              className="btn-subtle"
+              onClick={() => {
+                setPairFeedback(null);
+                onDisconnectLidl();
+              }}
+              data-testid="disconnect-lidl-btn"
+            >
+              Disconnect
+            </button>
+          </div>
+
+          {pairFeedback && (
+            <div className="banner banner-info" data-testid="pair-feedback">
+              <span>{pairFeedback}</span>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (mfaPrompt) {
+      return (
+        <form
+          className="card-stack"
+          onSubmit={(e) => void handleMfaSubmit(e)}
+          data-testid="lidl-mfa-step"
+        >
+          <div className="banner banner-info">
+            <strong>2-Step Verification</strong>
+            <span>{mfaPrompt.message}</span>
+          </div>
+
+          <div className="field-group">
+            <label className="field-label" htmlFor="lidl-mfa-input">
+              Verification Code
+            </label>
+            <input
+              id="lidl-mfa-input"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="6-digit code"
+              value={mfaCode}
+              onChange={(e) => setMfaCode(e.target.value)}
+              data-testid="lidl-mfa-input"
+            />
+          </div>
+
+          <div className="two-col-grid">
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={signingIn || !mfaCode.trim()}
+              data-testid="lidl-mfa-submit-btn"
+            >
+              {signingIn ? 'Verifying…' : 'Verify & Sync'}
+            </button>
+            <button
+              type="button"
+              className="btn-subtle"
+              disabled={signingIn}
+              onClick={() => {
+                setMfaPrompt(null);
+                setMfaCode('');
+                setAuthError(null);
+              }}
+              data-testid="lidl-mfa-cancel-btn"
+            >
+              Start Over
+            </button>
+          </div>
+        </form>
+      );
+    }
+
+    if (syncMode === 'mla_cookie') {
+      return (
+        <div className="card-stack">
+          <p className="muted-text">
+            Using Lidl RO Web Cookie mode (configured in Advanced Settings below).
+          </p>
+          <div className="row-between">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={isSyncBusy || !canTriggerSync}
+              onClick={onTriggerSync}
+              data-testid="sync-now-btn"
+            >
+              {isSyncBusy ? 'Syncing…' : 'Sync Receipts'}
+            </button>
+            {isSyncBusy && (
+              <button
+                type="button"
+                className="btn-subtle"
+                onClick={onCancelSync}
+                data-testid="cancel-sync-btn"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <form className="card-stack" onSubmit={(e) => void handleMobileLoginSubmit(e)}>
+        <p className="muted-text">
+          Sign in with your Lidl Plus account to pull your digital receipts automatically. Your
+          password is sent directly to Lidl once and is never saved.
+        </p>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="lidl-email-input">
+            Lidl Plus Email or Phone
+          </label>
+          <input
+            id="lidl-email-input"
+            type="text"
+            autoComplete="username"
+            placeholder="name@example.com or 07xx..."
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            data-testid="lidl-email-input"
+          />
+        </div>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="lidl-password-input">
+            Password
+          </label>
+          <input
+            id="lidl-password-input"
+            type="password"
+            autoComplete="current-password"
+            placeholder="Your Lidl Plus password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            data-testid="lidl-password-input"
+          />
+        </div>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="country-select">
+            Country
+          </label>
+          <select
+            id="country-select"
+            value={country}
+            onChange={(e) => onCountryChange(e.target.value)}
+            data-testid="country-select"
+          >
+            <option value="RO">Romania (RO)</option>
+            <option value="DE">Germany (DE)</option>
+            <option value="GB">UK (GB)</option>
+            <option value="PL">Poland (PL)</option>
+            <option value="NL">Netherlands (NL)</option>
+          </select>
+        </div>
+
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={rememberSession}
+            onChange={(e) => onRememberSessionChange(e.target.checked)}
+            data-testid="remember-session-checkbox"
+          />
+          <span>Keep me signed in on this phone</span>
+        </label>
+
+        <button
+          type="submit"
+          className="btn-primary"
+          disabled={signingIn || !email.trim() || !password}
+          data-testid="lidl-login-btn"
+        >
+          {signingIn ? 'Signing in…' : 'Sign In & Sync'}
+        </button>
+      </form>
+    );
+  };
+
   return (
     <div className="card-stack" data-testid="sync-view">
       {/* Section 1: Non-Technical Lidl Plus Sign-In & Sync */}
@@ -357,221 +587,7 @@ export function SyncView({
           </div>
         )}
 
-        {isConnectedLidlPlus ? (
-          <div className="card-stack">
-            <div className="banner banner-success" data-testid="lidl-connected-banner">
-              <strong>Connected to Lidl Plus ({country})</strong>
-              <span>
-                {rememberSession
-                  ? 'Your session is saved privately on this device and renews automatically when you sync.'
-                  : 'Connected for this session only.'}
-              </span>
-            </div>
-
-            <div className="row-between">
-              <button
-                type="button"
-                className="btn-primary"
-                style={{ flex: 1 }}
-                disabled={isSyncBusy}
-                onClick={onTriggerSync}
-                data-testid="sync-now-btn"
-              >
-                {isSyncBusy ? 'Syncing…' : 'Sync Receipts'}
-              </button>
-              {isSyncBusy && (
-                <button
-                  type="button"
-                  className="btn-subtle"
-                  onClick={onCancelSync}
-                  data-testid="cancel-sync-btn"
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
-
-            <div className="two-col-grid">
-              <button
-                type="button"
-                className="btn-subtle"
-                onClick={() => void handlePairAnotherPhone()}
-                data-testid="pair-device-btn"
-              >
-                Pair Another Phone
-              </button>
-              <button
-                type="button"
-                className="btn-subtle"
-                onClick={() => {
-                  setPairFeedback(null);
-                  onDisconnectLidl();
-                }}
-                data-testid="disconnect-lidl-btn"
-              >
-                Disconnect
-              </button>
-            </div>
-
-            {pairFeedback && (
-              <div className="banner banner-info" data-testid="pair-feedback">
-                <span>{pairFeedback}</span>
-              </div>
-            )}
-          </div>
-        ) : mfaPrompt ? (
-          <form
-            className="card-stack"
-            onSubmit={(e) => void handleMfaSubmit(e)}
-            data-testid="lidl-mfa-step"
-          >
-            <div className="banner banner-info">
-              <strong>2-Step Verification</strong>
-              <span>{mfaPrompt.message}</span>
-            </div>
-
-            <div className="field-group">
-              <label className="field-label" htmlFor="lidl-mfa-input">
-                Verification Code
-              </label>
-              <input
-                id="lidl-mfa-input"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                placeholder="6-digit code"
-                value={mfaCode}
-                onChange={(e) => setMfaCode(e.target.value)}
-                data-testid="lidl-mfa-input"
-              />
-            </div>
-
-            <div className="two-col-grid">
-              <button
-                type="submit"
-                className="btn-primary"
-                disabled={signingIn || !mfaCode.trim()}
-                data-testid="lidl-mfa-submit-btn"
-              >
-                {signingIn ? 'Verifying…' : 'Verify & Sync'}
-              </button>
-              <button
-                type="button"
-                className="btn-subtle"
-                disabled={signingIn}
-                onClick={() => {
-                  setMfaPrompt(null);
-                  setMfaCode('');
-                  setAuthError(null);
-                }}
-                data-testid="lidl-mfa-cancel-btn"
-              >
-                Start Over
-              </button>
-            </div>
-          </form>
-        ) : syncMode === 'mla_cookie' ? (
-          <div className="card-stack">
-            <p className="muted-text">
-              Using Lidl RO Web Cookie mode (configured in Advanced Settings below).
-            </p>
-            <div className="row-between">
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={isSyncBusy || !canTriggerSync}
-                onClick={onTriggerSync}
-                data-testid="sync-now-btn"
-              >
-                {isSyncBusy ? 'Syncing…' : 'Sync Receipts'}
-              </button>
-              {isSyncBusy && (
-                <button
-                  type="button"
-                  className="btn-subtle"
-                  onClick={onCancelSync}
-                  data-testid="cancel-sync-btn"
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
-          </div>
-        ) : (
-          <form className="card-stack" onSubmit={(e) => void handleMobileLoginSubmit(e)}>
-            <p className="muted-text">
-              Sign in with your Lidl Plus account to pull your digital receipts automatically. Your
-              password is sent directly to Lidl once and is never saved.
-            </p>
-
-            <div className="field-group">
-              <label className="field-label" htmlFor="lidl-email-input">
-                Lidl Plus Email or Phone
-              </label>
-              <input
-                id="lidl-email-input"
-                type="text"
-                autoComplete="username"
-                placeholder="name@example.com or 07xx..."
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                data-testid="lidl-email-input"
-              />
-            </div>
-
-            <div className="field-group">
-              <label className="field-label" htmlFor="lidl-password-input">
-                Password
-              </label>
-              <input
-                id="lidl-password-input"
-                type="password"
-                autoComplete="current-password"
-                placeholder="Your Lidl Plus password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                data-testid="lidl-password-input"
-              />
-            </div>
-
-            <div className="field-group">
-              <label className="field-label" htmlFor="country-select">
-                Country
-              </label>
-              <select
-                id="country-select"
-                value={country}
-                onChange={(e) => onCountryChange(e.target.value)}
-                data-testid="country-select"
-              >
-                <option value="RO">Romania (RO)</option>
-                <option value="DE">Germany (DE)</option>
-                <option value="GB">UK (GB)</option>
-                <option value="PL">Poland (PL)</option>
-                <option value="NL">Netherlands (NL)</option>
-              </select>
-            </div>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={rememberSession}
-                onChange={(e) => onRememberSessionChange(e.target.checked)}
-                data-testid="remember-session-checkbox"
-              />
-              <span>Keep me signed in on this phone</span>
-            </label>
-
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={signingIn || !email.trim() || !password}
-              data-testid="lidl-login-btn"
-            >
-              {signingIn ? 'Signing in…' : 'Sign In & Sync'}
-            </button>
-          </form>
-        )}
+        {renderConnectionBody()}
 
         {authError && (
           <div className="banner banner-danger" data-testid="lidl-auth-error">

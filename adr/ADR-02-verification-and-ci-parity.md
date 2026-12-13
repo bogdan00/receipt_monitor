@@ -23,6 +23,8 @@ Adopt the full Stage 0 verification architecture from `dev_practices`:
 - CSS bans bare `1fr 1fr` grids, `overflow-x: hidden`, and `overscroll-behavior: none` / `overscroll-behavior-x: none`.
 - Every check in `package.json#precheck` is present in `.github/workflows/ci.yml`.
 - Default `vite.config.ts` excludes `**/*.formal.test.ts` so `npm test` remains fast (~1–2s).
+- TypeScript AST guardrails in `src/__tests__/repoInvariants.test.ts` enforce zero chained/nested ternary expressions across all production `src/` and `gcp-function/src/` files, zero empty/swallowed `catch` blocks in `gcp-function/src/`, and explicit outbound header + retry/hysteresis contract assertions in `gcp-function/__tests__/handler.test.ts`.
+- Mobile reveal/navigation controls in Playwright E2E MUST verify `toBeInViewport()` and incomplete (`items.length === 0`) receipts MUST be verified to upgrade in place rather than being trapped in `knownIds`.
 
 ## Consequences & Trade-offs
 - **Pros:** Structural regressions, mobile layout bugs, and slow-CPU races fail deterministically before code reaches `main`.

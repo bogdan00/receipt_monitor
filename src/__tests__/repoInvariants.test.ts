@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { THEME_IDS } from '../storage/prefs';
 
@@ -300,5 +301,71 @@ describe('Repository E2E, CUJ, ADR & systemic guardrail invariants', () => {
     const pwCfg = fs.readFileSync(path.join(REPO_ROOT, 'playwright.config.ts'), 'utf8');
     expect(viteCfg).toContain("'/receipt_monitor/'");
     expect(pwCfg).toContain("'/receipt_monitor/'");
+  });
+
+  it('forbids chained/nested ternaries across all production TS/TSX files and empty catch blocks in gcp-function/src', () => {
+    const unwrapParens = (node: ts.Expression): ts.Expression => {
+      let current = node;
+      while (ts.isParenthesizedExpression(current)) {
+        current = current.expression;
+      }
+      return current;
+    };
+
+    const prodFiles = [
+      ...collectFiles(
+        path.join(REPO_ROOT, 'src'),
+        (n) => /\.(ts|tsx)$/.test(n) && !n.endsWith('.d.ts') && !n.includes('.test.'),
+      ).filter((f) => !f.includes(`${path.sep}__tests__${path.sep}`)),
+      ...collectFiles(
+        path.join(REPO_ROOT, 'gcp-function/src'),
+        (n) => /\.(ts|tsx)$/.test(n) && !n.endsWith('.d.ts'),
+      ),
+    ];
+
+    const nestedTernaryViolations: string[] = [];
+    const proxyEmptyCatchViolations: string[] = [];
+
+    for (const file of prodFiles) {
+      const rel = path.relative(REPO_ROOT, file);
+      const src = fs.readFileSync(file, 'utf8');
+      const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
+      const isProxyFile = rel.startsWith(`gcp-function${path.sep}src${path.sep}`);
+
+      const visit = (node: ts.Node): void => {
+        if (ts.isConditionalExpression(node)) {
+          const branches = [node.condition, node.whenTrue, node.whenFalse].map(unwrapParens);
+          if (branches.some((b) => ts.isConditionalExpression(b))) {
+            const pos = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+            nestedTernaryViolations.push(`${rel}:${pos.line + 1}`);
+          }
+        }
+        if (isProxyFile && ts.isCatchClause(node) && node.block.statements.length === 0) {
+          const pos = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+          proxyEmptyCatchViolations.push(`${rel}:${pos.line + 1}`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+
+    expect(
+      nestedTernaryViolations,
+      'Replace chained/nested ternaries with small named helpers or flat early-return functions',
+    ).toEqual([]);
+    expect(
+      proxyEmptyCatchViolations,
+      'Handle all errors explicitly in gcp-function/src (zero empty/swallowed catch blocks)',
+    ).toEqual([]);
+
+    // Contract test guardrail: proxy tests MUST assert real outbound headers + retry/hysteresis
+    const handlerTestSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'gcp-function/__tests__/handler.test.ts'),
+      'utf8',
+    );
+    expect(handlerTestSrc).toContain("expect(hdrs.App).toBe('com.lidlplus.app')");
+    expect(handlerTestSrc).toContain("expect(hdrs.Country).toBe('RO')");
+    expect(handlerTestSrc).toContain("expect(hdrs['Accept-Language']).toBe('ro')");
+    expect(handlerTestSrc).toContain('HysteresisCircuitBreaker');
   });
 });
