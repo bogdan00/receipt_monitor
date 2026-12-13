@@ -84,8 +84,9 @@ export const test = base.extend<AppTestOptions>({
     });
 
     await page.addInitScript(() => {
-      // Neutralize any build-time VITE_LIDL_PROXY_URL so CI builds never leak live traffic
+      // Neutralize any build-time VITE_LIDL_PROXY_URL or obfuscated proxy key so CI builds never leak live traffic
       (window as unknown as Record<string, unknown>).__RECEIPT_MONITOR_PROXY_URL__ = '';
+      (window as unknown as Record<string, unknown>).__RECEIPT_MONITOR_PROXY_KEY__ = '';
 
       const CHECK_SELECTORS = ['main', '[role="dialog"]', '.sheet-panel', '.app-header'];
       const BOUNDED_ITEM_SELECTORS = ['header button', '.app-tabbar button'];

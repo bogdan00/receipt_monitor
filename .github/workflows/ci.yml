@@ -147,10 +147,17 @@ jobs:
 
       - name: Deploy Cloud Function (Gen 2) from gcp-function/deploy.config.json
         id: deploy
+        env:
+          PROXY_ACCESS_KEY: ${{ secrets.PROXY_ACCESS_KEY }}
         run: |
           AUTH_FLAG="--no-allow-unauthenticated"
           if [[ "${{ steps.cfg.outputs.allow_unauthenticated }}" == "true" ]]; then
             AUTH_FLAG="--allow-unauthenticated"
+          fi
+
+          ENV_VARS="^|^ALLOWED_ORIGINS=${{ steps.cfg.outputs.allowed_origins }}"
+          if [[ -n "${PROXY_ACCESS_KEY}" ]]; then
+            ENV_VARS="${ENV_VARS}|PROXY_ACCESS_KEY=${PROXY_ACCESS_KEY}"
           fi
 
           gcloud functions deploy "${{ steps.cfg.outputs.function_name }}" \
@@ -167,7 +174,7 @@ jobs:
             --concurrency="${{ steps.cfg.outputs.concurrency }}" \
             --trigger-http \
             ${AUTH_FLAG} \
-            --set-env-vars="^|^ALLOWED_ORIGINS=${{ steps.cfg.outputs.allowed_origins }}"
+            --set-env-vars="${ENV_VARS}"
 
           PROXY_URL="$(gcloud functions describe "${{ steps.cfg.outputs.function_name }}" \
             --gen2 \
@@ -203,11 +210,20 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build production PWA wired to deployed GCP proxy URL
-        run: npm run build
+      - name: Build production PWA wired to deployed GCP proxy URL (with obfuscated access key)
+        run: |
+          npm run build
+          # Verify cleartext PROXY_ACCESS_KEY never appears in compiled JS/HTML
+          if [[ -n "${PROXY_ACCESS_KEY}" ]]; then
+            if grep -rqF "${PROXY_ACCESS_KEY}" dist/; then
+              echo "ERROR: Cleartext PROXY_ACCESS_KEY leaked into dist/!" >&2
+              exit 1
+            fi
+          fi
         env:
           VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH || '/receipt_monitor/' }}
           VITE_LIDL_PROXY_URL: ${{ needs.deploy-gcp-function.outputs.proxy_url || vars.VITE_LIDL_PROXY_URL || '' }}
+          PROXY_ACCESS_KEY: ${{ secrets.PROXY_ACCESS_KEY }}
 
       - name: Add .nojekyll safeguard
         run: touch dist/.nojekyll

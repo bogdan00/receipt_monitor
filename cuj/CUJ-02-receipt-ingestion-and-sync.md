@@ -9,7 +9,8 @@ Allow users to ingest Lidl Romania receipts reliably via their deployed GCP Clou
 
 ## User Flow
 1. User opens the **Sync & Import** view.
-2. **GCP Proxy Sync (Lidl Plus Mobile API):** User enters their GCP Cloud Function URL and Lidl Plus refresh token (or completes the guided PKCE code-exchange helper), then taps **Sync Receipts**.
+2. **GCP Proxy Sync (Lidl Plus Mobile API):** User enters their GCP Cloud Function URL, optional **Proxy Access Key** (household passphrase sent via `X-Proxy-Access-Key` header when the Cloud Function has `PROXY_ACCESS_KEY` enabled), and Lidl Plus refresh token (or completes the guided PKCE code-exchange helper), then taps **Sync Receipts**.
+   - If the Cloud Function rejects a missing/incorrect access key with HTTP `401`, the UI surfaces a clear error banner without touching Lidl.
    - The serialized coalescing coordinator sends an incremental sync request with `knownIds` through `fetchWithTimeout`.
    - New receipts with `itemsLine` are parsed, persisted to IndexedDB, and the dashboard/badge updates live in place without reloading.
    - Re-syncing identical receipts reports 0 duplicates added (write-idempotent).
@@ -22,7 +23,7 @@ Allow users to ingest Lidl Romania receipts reliably via their deployed GCP Clou
 - Runs reliably under `4×` slow-CPU throttling (`mobile-slow-cpu`).
 
 ## Acceptance Criteria
-- [ ] Syncing through a mocked GCP proxy URL imports itemized Lidl Plus receipts and updates forecasts live in place.
+- [ ] Syncing through a mocked GCP proxy URL sends `X-Proxy-Access-Key` when configured, surfaces `401` rejections cleanly, and imports itemized Lidl Plus receipts live in place.
 - [ ] Re-syncing the same receipts imports 0 duplicates.
 - [ ] MLA `NATIVE`-only response displays the Romanian web-portal diagnostic message cleanly.
 - [ ] Phase-2 sync failure still reflects persisted Phase-1 receipts in the UI and succeeds cleanly on retry.

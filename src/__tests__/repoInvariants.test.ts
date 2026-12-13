@@ -157,6 +157,10 @@ describe('Repository E2E, CUJ, ADR & systemic guardrail invariants', () => {
 
     const fixturesSrc = fs.readFileSync(path.join(E2E_DIR, 'fixtures.ts'), 'utf8');
     expect(fixturesSrc).toContain('__RECEIPT_MONITOR_PROXY_URL__');
+    expect(fixturesSrc).toContain('__RECEIPT_MONITOR_PROXY_KEY__');
+
+    const ciYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+    expect(ciYml).not.toMatch(/VITE_[A-Z0-9_]*\s*:\s*.*PROXY_ACCESS_KEY/);
   });
 
   it('enforces centralized exhaustive status classification (zero inline status || chains in views/components)', () => {

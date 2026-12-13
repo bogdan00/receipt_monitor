@@ -11,6 +11,18 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     let page2Attempts = 0;
 
     await page.route(`${MOCK_PROXY}/**`, async (route) => {
+      const providedKey = route.request().headers()['x-proxy-access-key'] ?? '';
+      if (providedKey !== 'e2e-household-key') {
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            error: 'Unauthorized: invalid or missing X-Proxy-Access-Key header.',
+          }),
+        });
+        return;
+      }
+
       const reqBody = route.request().postDataJSON() as {
         page: number;
         knownIds: string[];
@@ -135,9 +147,21 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     await page.getByTestId('tab-sync').click();
 
     await page.getByTestId('proxy-url-input').fill(MOCK_PROXY);
+    await page.getByTestId('proxy-access-key-input').fill('wrong-key');
     await page.getByTestId('refresh-token-input').fill('initial-refresh-token');
 
-    // Attempt 1: page 1 persists, page 2 throws -> partial_error banner shown
+    // Wrong proxy access key -> immediate 401 error banner
+    await page.getByTestId('sync-now-btn').click();
+    await expect(page.getByTestId('sync-error-banner')).toContainText(/401|Unauthorized/i);
+
+    // Enter valid proxy access key (stored obfuscated, never cleartext in localStorage)
+    await page.getByTestId('proxy-access-key-input').fill('e2e-household-key');
+    const storedRaw = await page.evaluate(
+      () => window.localStorage.getItem('receipt_monitor.proxy_key_obf') ?? '',
+    );
+    expect(storedRaw).not.toContain('e2e-household-key');
+
+    // Attempt 1 with valid key: page 1 persists, page 2 throws -> partial_error banner shown
     await page.getByTestId('sync-now-btn').click();
     await expect(page.getByTestId('sync-error-banner')).toBeVisible();
     await expect(page.getByTestId('sync-status-badge')).toContainText(/Partial sync/i);

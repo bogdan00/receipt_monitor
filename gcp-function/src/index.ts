@@ -36,6 +36,8 @@ export async function lidlReceiptProxy(
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const accessKey = (process.env.PROXY_ACCESS_KEY ?? '').trim();
+
   const normalizedReq: ProxyHttpRequest = {
     method: req.method,
     path: req.path ?? req.url ?? '/',
@@ -44,7 +46,7 @@ export async function lidlReceiptProxy(
   };
 
   try {
-    const result = await handleProxyRequest(normalizedReq, { allowedOrigins });
+    const result = await handleProxyRequest(normalizedReq, { allowedOrigins, accessKey });
     for (const [key, value] of Object.entries(result.headers)) {
       res.set(key, value);
     }

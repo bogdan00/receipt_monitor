@@ -7,10 +7,16 @@
  */
 
 import type { AppThemeId, LidlSyncMode } from '../types/models';
+import {
+  decodeObfuscatedKey,
+  encodeObfuscatedKey,
+  type ObfuscatedKeyPayload,
+} from '../utils/keyObfuscation';
 
 const KEY_THEME = 'receipt_monitor.theme';
 const KEY_HORIZON = 'receipt_monitor.horizon_days';
 const KEY_PROXY_URL = 'receipt_monitor.proxy_url';
+const KEY_PROXY_ACCESS_KEY = 'receipt_monitor.proxy_key_obf';
 const KEY_SYNC_MODE = 'receipt_monitor.sync_mode';
 const KEY_COUNTRY = 'receipt_monitor.country';
 
@@ -98,4 +104,29 @@ export function saveCountryCode(code: string): void {
   if (/^[A-Z]{2}$/.test(clean)) {
     safeStorageSet(KEY_COUNTRY, clean);
   }
+}
+
+export function loadSavedProxyAccessKey(): string {
+  const raw = safeStorageGet(KEY_PROXY_ACCESS_KEY);
+  if (!raw) return '';
+  try {
+    const parsed = JSON.parse(raw) as ObfuscatedKeyPayload;
+    return decodeObfuscatedKey(parsed);
+  } catch {
+    return '';
+  }
+}
+
+export function saveProxyAccessKey(key: string): void {
+  const clean = key.trim();
+  if (!clean) {
+    try {
+      window.localStorage.removeItem(KEY_PROXY_ACCESS_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+    return;
+  }
+  const encoded = encodeObfuscatedKey(clean);
+  safeStorageSet(KEY_PROXY_ACCESS_KEY, JSON.stringify(encoded));
 }

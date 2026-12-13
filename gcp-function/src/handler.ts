@@ -7,6 +7,8 @@
  * are accepted strictly per-request over HTTPS POST body and never logged or written to disk.
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
+
 export interface ProxyHttpRequest {
   method: string;
   path: string;
@@ -26,6 +28,7 @@ export interface ProxyFetchFn {
 
 export interface HandlerConfig {
   allowedOrigins?: string[];
+  accessKey?: string;
   timeoutMs?: number;
   fetchImpl?: ProxyFetchFn;
 }
@@ -63,6 +66,12 @@ function getHeader(
   return undefined;
 }
 
+function timingSafeSecretEqual(expected: string, provided: string): boolean {
+  const a = createHash('sha256').update(expected, 'utf8').digest();
+  const b = createHash('sha256').update(provided, 'utf8').digest();
+  return timingSafeEqual(a, b);
+}
+
 function buildCorsHeaders(
   origin: string | undefined,
   allowedOrigins?: string[],
@@ -77,7 +86,7 @@ function buildCorsHeaders(
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Accept',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, X-Proxy-Access-Key',
     'Access-Control-Max-Age': '3600',
     Vary: 'Origin',
     'Cache-Control': 'no-store',
@@ -107,6 +116,7 @@ export async function handleProxyRequest(
   const cors = buildCorsHeaders(origin, config.allowedOrigins);
   const timeoutMs = config.timeoutMs ?? 20_000;
   const fetchImpl = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const expectedKey = (config.accessKey ?? '').trim();
 
   if (req.method.toUpperCase() === 'OPTIONS') {
     return { status: 204, headers: cors, body: '' };
@@ -118,7 +128,12 @@ export async function handleProxyRequest(
     return {
       status: 200,
       headers: { ...cors, 'Content-Type': 'application/json' },
-      body: { ok: true, service: 'receipt-monitor-lidl-proxy', modes: ['lidl_plus', 'mla_cookie'] },
+      body: {
+        ok: true,
+        service: 'receipt-monitor-lidl-proxy',
+        modes: ['lidl_plus', 'mla_cookie'],
+        authRequired: expectedKey.length > 0,
+      },
     };
   }
 
@@ -128,6 +143,17 @@ export async function handleProxyRequest(
       headers: { ...cors, 'Content-Type': 'application/json' },
       body: { error: 'Method not allowed. Use POST /sync or POST /oauth/exchange.' },
     };
+  }
+
+  if (expectedKey.length > 0) {
+    const providedKey = (getHeader(req.headers, 'x-proxy-access-key') ?? '').trim();
+    if (!providedKey || !timingSafeSecretEqual(expectedKey, providedKey)) {
+      return {
+        status: 401,
+        headers: { ...cors, 'Content-Type': 'application/json' },
+        body: { error: 'Unauthorized: invalid or missing X-Proxy-Access-Key header.' },
+      };
+    }
   }
 
   const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<

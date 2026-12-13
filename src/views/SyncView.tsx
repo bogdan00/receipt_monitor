@@ -12,11 +12,14 @@ export interface SyncViewProps {
   syncErrorMessage: string | null;
   syncDiagnostics: string[];
   proxyUrl: string;
+  proxyAccessKey: string;
+  hasBundledAccessKey: boolean;
   syncMode: LidlSyncMode;
   country: string;
   refreshToken: string;
   mlaCookie: string;
   onProxyUrlChange: (url: string) => void;
+  onProxyAccessKeyChange: (key: string) => void;
   onSyncModeChange: (mode: LidlSyncMode) => void;
   onCountryChange: (country: string) => void;
   onRefreshTokenChange: (token: string) => void;
@@ -41,11 +44,14 @@ export function SyncView({
   syncErrorMessage,
   syncDiagnostics,
   proxyUrl,
+  proxyAccessKey,
+  hasBundledAccessKey,
   syncMode,
   country,
   refreshToken,
   mlaCookie,
   onProxyUrlChange,
+  onProxyAccessKeyChange,
   onSyncModeChange,
   onCountryChange,
   onRefreshTokenChange,
@@ -89,7 +95,13 @@ export function SyncView({
     setExchangingPkce(true);
     setPkceFeedback(null);
     try {
-      const result = await exchangePkceCodeWithProxy(proxyUrl, callbackInput, pkceVerifier);
+      const result = await exchangePkceCodeWithProxy(
+        proxyUrl,
+        callbackInput,
+        pkceVerifier,
+        undefined,
+        proxyAccessKey,
+      );
       onRefreshTokenChange(result.refreshToken);
       setCallbackInput('');
       setPkceFeedback('Refresh token saved in session memory. Tap Sync Receipts now!');
@@ -176,6 +188,25 @@ export function SyncView({
             value={proxyUrl}
             onChange={(e) => onProxyUrlChange(e.target.value)}
             data-testid="proxy-url-input"
+          />
+        </div>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="proxy-access-key-input">
+            Proxy Access Key {hasBundledAccessKey ? '(pre-configured — override optional)' : '(optional)'}
+          </label>
+          <input
+            id="proxy-access-key-input"
+            type="password"
+            autoComplete="off"
+            placeholder={
+              hasBundledAccessKey
+                ? 'Using built-in obfuscated key (enter to override)'
+                : 'Enter household proxy key if enabled on GCP'
+            }
+            value={proxyAccessKey}
+            onChange={(e) => onProxyAccessKeyChange(e.target.value)}
+            data-testid="proxy-access-key-input"
           />
         </div>
 

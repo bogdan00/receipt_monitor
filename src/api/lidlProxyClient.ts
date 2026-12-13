@@ -8,18 +8,21 @@
  * - Routes 100% of HTTP calls through `fetchWithTimeout` (zero un-timeouted calls).
  */
 
+import { OBFUSCATED_PROXY_KEY } from 'virtual:proxy-key';
 import type { LidlSyncMode, Receipt } from '../types/models';
 import {
   DEFAULT_AUTH_FETCH_TIMEOUT_MS,
   DEFAULT_METADATA_FETCH_TIMEOUT_MS,
   fetchWithTimeout,
 } from '../utils/fetchWithTimeout';
+import { decodeObfuscatedKey } from '../utils/keyObfuscation';
 import { parseLidlMlaTicket, parseLidlPlusTicket } from '../domain/receiptParser';
-import { loadSavedProxyUrl } from '../storage/prefs';
+import { loadSavedProxyAccessKey, loadSavedProxyUrl } from '../storage/prefs';
 
 declare global {
   interface Window {
     __RECEIPT_MONITOR_PROXY_URL__?: string;
+    __RECEIPT_MONITOR_PROXY_KEY__?: string;
   }
 }
 
@@ -43,8 +46,29 @@ export function resolveProxyBaseUrl(explicitUrl?: string): string {
   return envUrl.replace(/\/+$/, '');
 }
 
+export function hasBundledProxyAccessKey(): boolean {
+  if (typeof window !== 'undefined' && window.__RECEIPT_MONITOR_PROXY_KEY__ !== undefined) {
+    return window.__RECEIPT_MONITOR_PROXY_KEY__.trim().length > 0;
+  }
+  return decodeObfuscatedKey(OBFUSCATED_PROXY_KEY).length > 0;
+}
+
+export function resolveProxyAccessKey(explicitKey?: string): string {
+  if (explicitKey !== undefined && explicitKey.trim()) {
+    return explicitKey.trim();
+  }
+  const saved = loadSavedProxyAccessKey();
+  if (saved) return saved;
+
+  if (typeof window !== 'undefined' && window.__RECEIPT_MONITOR_PROXY_KEY__ !== undefined) {
+    return window.__RECEIPT_MONITOR_PROXY_KEY__.trim();
+  }
+  return decodeObfuscatedKey(OBFUSCATED_PROXY_KEY);
+}
+
 export interface ProxySyncBatchRequest {
   proxyUrl: string;
+  proxyAccessKey?: string;
   mode: LidlSyncMode;
   country: string;
   languageCode: string;
@@ -75,15 +99,21 @@ export async function fetchProxySyncBatch(
     throw new Error('Configure a GCP Cloud Function proxy URL before syncing.');
   }
 
+  const accessKey = resolveProxyAccessKey(req.proxyAccessKey);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (accessKey) {
+    headers['X-Proxy-Access-Key'] = accessKey;
+  }
+
   const endpoint = `${baseUrl}/sync`;
   const res = await fetchWithTimeout(
     endpoint,
     {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
+      headers,
       body: JSON.stringify({
         mode: req.mode,
         country: req.country,
@@ -183,6 +213,7 @@ export async function exchangePkceCodeWithProxy(
   callbackInput: string,
   codeVerifier: string,
   signal?: AbortSignal,
+  proxyAccessKey?: string,
 ): Promise<PkceExchangeResult> {
   const baseUrl = resolveProxyBaseUrl(proxyUrl);
   if (!baseUrl) {
@@ -193,14 +224,20 @@ export async function exchangePkceCodeWithProxy(
     throw new Error('Paste the com.lidlplus.app://callback?code=... URL or authorization code.');
   }
 
+  const accessKey = resolveProxyAccessKey(proxyAccessKey);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (accessKey) {
+    headers['X-Proxy-Access-Key'] = accessKey;
+  }
+
   const res = await fetchWithTimeout(
     `${baseUrl}/oauth/exchange`,
     {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
+      headers,
       body: JSON.stringify({ code, codeVerifier }),
       signal,
     },

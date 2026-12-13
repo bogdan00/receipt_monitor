@@ -26,11 +26,13 @@ import {
 } from './storage/db';
 import {
   loadCountryCode,
+  loadSavedProxyAccessKey,
   loadSavedProxyUrl,
   loadShoppingHorizonDays,
   loadSyncMode,
   loadThemePreference,
   saveCountryCode,
+  saveProxyAccessKey,
   saveProxyUrl,
   saveShoppingHorizonDays,
   saveSyncMode,
@@ -47,7 +49,11 @@ import {
   parseReceiptImportText,
 } from './domain/receiptParser';
 import { generateSampleReceipts } from './domain/sampleData';
-import { fetchProxySyncBatch, resolveProxyBaseUrl } from './api/lidlProxyClient';
+import {
+  fetchProxySyncBatch,
+  hasBundledProxyAccessKey,
+  resolveProxyBaseUrl,
+} from './api/lidlProxyClient';
 import { useSyncCoordinator } from './sync/useSyncCoordinator';
 import { classifySyncStatus } from './utils/statusClassifier';
 import { PantryView } from './views/PantryView';
@@ -72,6 +78,7 @@ export function App() {
   const [theme, setTheme] = useState<AppThemeId>(() => loadThemePreference());
   const [horizonDays, setHorizonDays] = useState<number>(() => loadShoppingHorizonDays());
   const [proxyUrl, setProxyUrl] = useState<string>(() => resolveProxyBaseUrl(loadSavedProxyUrl()));
+  const [proxyAccessKey, setProxyAccessKey] = useState<string>(() => loadSavedProxyAccessKey());
   const [syncMode, setSyncMode] = useState<LidlSyncMode>(() => loadSyncMode());
   const [country, setCountry] = useState<string>(() => loadCountryCode());
 
@@ -190,6 +197,7 @@ export function App() {
           const batch = await fetchProxySyncBatch(
             {
               proxyUrl,
+              proxyAccessKey,
               mode: syncMode,
               country,
               languageCode: `${country.toLowerCase()}-${country}`,
@@ -244,7 +252,7 @@ export function App() {
         throw err;
       }
     },
-    [country, mlaCookie, proxyUrl, refreshToken, reloadFromDb, syncCheckpoint, syncMode],
+    [country, mlaCookie, proxyAccessKey, proxyUrl, refreshToken, reloadFromDb, syncCheckpoint, syncMode],
   );
 
   const coordinator = useSyncCoordinator({
@@ -281,6 +289,11 @@ export function App() {
   const handleProxyUrlChange = (url: string) => {
     setProxyUrl(url);
     saveProxyUrl(url);
+  };
+
+  const handleProxyAccessKeyChange = (key: string) => {
+    setProxyAccessKey(key);
+    saveProxyAccessKey(key);
   };
 
   const handleSyncModeChange = (mode: LidlSyncMode) => {
@@ -434,6 +447,8 @@ export function App() {
   const handleClearAllData = async () => {
     await clearAllData();
     setSyncDiagnostics([]);
+    setProxyAccessKey('');
+    saveProxyAccessKey('');
     closeOverlay();
     await reloadFromDb();
   };
@@ -524,11 +539,14 @@ export function App() {
                 syncErrorMessage={coordinator.lastErrorMessage}
                 syncDiagnostics={syncDiagnostics}
                 proxyUrl={proxyUrl}
+                proxyAccessKey={proxyAccessKey}
+                hasBundledAccessKey={hasBundledProxyAccessKey()}
                 syncMode={syncMode}
                 country={country}
                 refreshToken={refreshToken}
                 mlaCookie={mlaCookie}
                 onProxyUrlChange={handleProxyUrlChange}
+                onProxyAccessKeyChange={handleProxyAccessKeyChange}
                 onSyncModeChange={handleSyncModeChange}
                 onCountryChange={handleCountryChange}
                 onRefreshTokenChange={setRefreshToken}
