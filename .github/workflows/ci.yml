@@ -58,16 +58,17 @@ jobs:
       - name: Run Tier 2 formal Z3 proofs
         run: npm run test:formal
 
-      - name: Generate deploy version (YYYY_MM_DD_HH_MM UTC)
+      - name: Generate deploy version (YYYY.MM.DD-HHMM UTC)
         id: version
         run: |
-          APP_VERSION=$(date -u +"%Y_%m_%d_%H_%M")
+          APP_VERSION=$(date -u +"%Y.%m.%d-%H%M")
           echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Build production bundle
         run: npm run build
         env:
           VITE_APP_VERSION: ${{ steps.version.outputs.app_version }}
+          VITE_GIT_SHA: ${{ github.sha }}
           VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH || '/receipt_monitor/' }}
 
       - name: Install Playwright Chromium
