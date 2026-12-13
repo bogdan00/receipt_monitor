@@ -395,8 +395,14 @@ async function handleLidlPlusSync(
   if (!tokenOutcome.ok) {
     const httpStatus = tokenOutcome.response?.status;
     const isAuthRejection = httpStatus === 400 || httpStatus === 401 || httpStatus === 403;
+    let status = 502;
+    if (isAuthRejection) {
+      status = 401;
+    } else if (tokenOutcome.retryable) {
+      status = 503;
+    }
     return {
-      status: isAuthRejection ? 401 : tokenOutcome.retryable ? 503 : 502,
+      status,
       headers: { ...cors, 'Content-Type': 'application/json' },
       body: {
         error: isAuthRejection
@@ -427,10 +433,14 @@ async function handleLidlPlusSync(
     };
   }
 
+  // tickets.lidlplus.com validates LanguageCode length <= 2 chars (e.g. "ro", not "ro-RO")
+  const shortLanguageCode =
+    opts.languageCode.split(/[-_]/)[0].trim().toLowerCase().slice(0, 2) || 'en';
+
   const apiHeaders: Record<string, string> = {
     Authorization: `Bearer ${accessToken}`,
     Country: opts.country,
-    'Accept-Language': opts.languageCode,
+    'Accept-Language': shortLanguageCode,
     'App-Version': '17.0.5',
     'Operating-System': 'Android',
     App: 'com.lidlplus.app',

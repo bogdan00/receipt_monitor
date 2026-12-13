@@ -51,6 +51,73 @@ function toIsoDate(raw: unknown, fallbackIso: string): string {
   return parsed.toISOString();
 }
 
+function pickFirstNonEmptyString(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+): string {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return '';
+}
+
+function pickFirstNonEmptyArray(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+): unknown[] {
+  for (const key of keys) {
+    const val = obj[key];
+    if (Array.isArray(val) && val.length > 0) {
+      return val;
+    }
+  }
+  return [];
+}
+
+function computeUnitPrice(
+  explicitUnitPrice: number,
+  lineTotal: number,
+  discount: number,
+  qty: number,
+): number {
+  if (explicitUnitPrice > 0) return explicitUnitPrice;
+  if (qty <= 0) return 0;
+  return Math.round(((lineTotal + discount) / qty) * 100) / 100;
+}
+
+function extractStoreName(raw: Record<string, unknown>): string {
+  const storeObj = raw.store;
+  if (typeof storeObj === 'string' && storeObj.trim()) {
+    return storeObj.trim();
+  }
+  if (typeof storeObj === 'object' && storeObj !== null) {
+    const fromStoreObj = pickFirstNonEmptyString(storeObj as Record<string, unknown>, [
+      'address',
+      'name',
+      'locality',
+    ]);
+    if (fromStoreObj) return fromStoreObj;
+  }
+  return pickFirstNonEmptyString(raw, ['storeCode', 'storeName']) || 'Lidl RO';
+}
+
+function extractCurrencyCode(raw: Record<string, unknown>): string {
+  const currencyObj = raw.currency;
+  if (typeof currencyObj === 'string' && currencyObj.trim()) {
+    return currencyObj.trim();
+  }
+  if (typeof currencyObj === 'object' && currencyObj !== null) {
+    const code = (currencyObj as Record<string, unknown>).code;
+    if (typeof code === 'string' && code.trim()) {
+      return code.trim();
+    }
+  }
+  return 'RON';
+}
+
 function buildReceiptItem(
   index: number,
   rawName: string,
@@ -68,12 +135,7 @@ function buildReceiptItem(
   const qty = opts.quantity > 0 ? opts.quantity : 1;
   const discount = Math.max(0, opts.discount);
   const lineTotal = Math.max(0, opts.lineTotal);
-  const unitPrice =
-    opts.unitPrice > 0
-      ? opts.unitPrice
-      : qty > 0
-        ? Math.round(((lineTotal + discount) / qty) * 100) / 100
-        : 0;
+  const unitPrice = computeUnitPrice(opts.unitPrice, lineTotal, discount, qty);
 
   return {
     id: `line-${index}-${deriveProductKey(cleanRaw, opts.barcode)}`,
@@ -295,47 +357,29 @@ export function parseLidlPlusTicket(
       : rawInput;
 
   const fallbackIso = new Date(now).toISOString();
-  const sourceId = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : undefined;
+  const sourceId = pickFirstNonEmptyString(raw, ['id']) || undefined;
   const purchasedAt = toIsoDate(raw.date ?? raw.purchasedAt, fallbackIso);
-  const storeObj = raw.store as Record<string, unknown> | string | undefined;
-  const storeName =
-    typeof storeObj === 'string'
-      ? storeObj.trim()
-      : typeof storeObj === 'object' && storeObj !== null
-        ? String(storeObj.address ?? storeObj.name ?? storeObj.locality ?? raw.storeCode ?? 'Lidl RO').trim()
-        : String(raw.storeCode ?? raw.storeName ?? 'Lidl RO').trim();
-
-  const currencyObj = raw.currency as Record<string, unknown> | string | undefined;
-  const currency =
-    typeof currencyObj === 'string'
-      ? currencyObj
-      : typeof currencyObj === 'object' && currencyObj !== null && typeof currencyObj.code === 'string'
-        ? currencyObj.code
-        : 'RON';
+  const storeName = extractStoreName(raw);
+  const currency = extractCurrencyCode(raw);
 
   let items: ReceiptItem[] = [];
-  const rawLines =
-    (Array.isArray(raw.itemsLine) && raw.itemsLine) ||
-    (Array.isArray(raw.items) && raw.items) ||
-    (Array.isArray(raw.lines) && raw.lines) ||
-    (Array.isArray(raw.articles) && raw.articles) ||
-    (Array.isArray(raw.products) && raw.products) ||
-    (Array.isArray(raw.ticketLines) && raw.ticketLines) ||
-    [];
+  const rawLines = pickFirstNonEmptyArray(raw, [
+    'itemsLine',
+    'items',
+    'lines',
+    'articles',
+    'products',
+    'ticketLines',
+  ]);
 
   if (rawLines.length > 0) {
     items = rawLines
       .filter((l): l is Record<string, unknown> => typeof l === 'object' && l !== null)
       .map((line, idx) => {
-        const rawName = String(
-          line.name ?? line.description ?? line.rawName ?? line.displayName ?? `Item ${idx + 1}`,
-        ).trim();
-        const barcode =
-          typeof line.codeInput === 'string'
-            ? line.codeInput
-            : typeof line.barcode === 'string'
-              ? line.barcode
-              : undefined;
+        const rawName =
+          pickFirstNonEmptyString(line, ['name', 'description', 'rawName', 'displayName']) ||
+          `Item ${idx + 1}`;
+        const barcode = pickFirstNonEmptyString(line, ['codeInput', 'barcode']) || undefined;
         const isWeight = Boolean(line.isWeight);
         const qty = parseLocaleNumber(line.quantity ?? 1) || 1;
         const unitPrice = parseLocaleNumber(line.currentUnitPrice ?? line.unitPrice ?? 0);
@@ -364,14 +408,11 @@ export function parseLidlPlusTicket(
         });
       });
   } else {
-    const htmlSource =
-      (typeof raw.htmlPrintedReceipt === 'string' && raw.htmlPrintedReceipt.trim()
-        ? raw.htmlPrintedReceipt
-        : typeof raw.html === 'string' && raw.html.trim()
-          ? raw.html
-          : typeof raw.printedReceipt === 'string' && raw.printedReceipt.trim()
-            ? raw.printedReceipt
-            : '');
+    const htmlSource = pickFirstNonEmptyString(raw, [
+      'htmlPrintedReceipt',
+      'html',
+      'printedReceipt',
+    ]);
     if (htmlSource) {
       items = parseHtmlPrintedReceipt(htmlSource);
     }

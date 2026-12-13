@@ -571,12 +571,12 @@ export async function handleLidlHeadlessLogin(
     const mfaHidden = extractHiddenInputs(afterHtml);
     const mfaCsrf = mfaHidden.__RequestVerificationToken ?? '';
     const mfaAction = extractFormAction(afterHtml, postStep.url);
-    const rawMethod =
-      typeof afterModel?.Method === 'string'
-        ? afterModel.Method
-        : typeof afterModel?.ObfuscatedPhone === 'string' && afterModel.ObfuscatedPhone
-          ? 'phone'
-          : 'email';
+    let rawMethod = 'email';
+    if (typeof afterModel?.Method === 'string' && afterModel.Method) {
+      rawMethod = afterModel.Method;
+    } else if (typeof afterModel?.ObfuscatedPhone === 'string' && afterModel.ObfuscatedPhone) {
+      rawMethod = 'phone';
+    }
     const obfuscatedTarget =
       (typeof afterModel?.ObfuscatedData === 'string' && afterModel.ObfuscatedData) ||
       (typeof afterModel?.ObfuscatedPhone === 'string' && afterModel.ObfuscatedPhone) ||

@@ -124,7 +124,7 @@ export async function readUpstreamErrorDetail(res: Response): Promise<string> {
         return candidate.slice(0, 160);
       }
     } catch {
-      // Fall through to sanitized plain-text snippet if response was truncated/non-JSON
+      return trimmed.slice(0, 160);
     }
   }
 

@@ -75,6 +75,7 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
           if (url.includes('pageNumber=1')) {
             expect(hdrs.App).toBe('com.lidlplus.app');
             expect(hdrs.Country).toBe('RO');
+            expect(hdrs['Accept-Language']).toBe('ro');
             return jsonResponse({
               totalCount: 2,
               size: 25,
@@ -82,11 +83,13 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
             });
           }
           if (url.endsWith('/api/v2/RO/tickets/T-NEW')) {
+            expect(hdrs['Accept-Language']).toBe('ro');
             // Simulate v2 returning summary without items -> handler automatically falls back to v3
             return jsonResponse({ id: 'T-NEW', date: '2026-12-07T10:00:00Z', totalAmount: 13.38 });
           }
           if (url.endsWith('/api/v3/RO/tickets/T-NEW')) {
             expect(hdrs.App).toBe('com.lidlplus.app');
+            expect(hdrs['Accept-Language']).toBe('ro');
             return jsonResponse({
               id: 'T-NEW',
               date: '2026-12-07T10:00:00Z',
