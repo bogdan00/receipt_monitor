@@ -263,6 +263,53 @@ export interface ProductForecast {
   history: PurchaseObservation[];
 }
 
+export type LidlOfferSource = 'weekly_offer' | 'lidl_plus_coupon';
+
+export type OfferValidityState = 'active' | 'upcoming' | 'expired';
+
+export interface LidlOffer {
+  /** Deterministic offer ID (`offer:<uuid>` or `coupon:<uuid>`) */
+  id: string;
+  /** Public weekly store offer vs authenticated personal Lidl Plus coupon */
+  source: LidlOfferSource;
+  /** Deal title from Lidl Plus API */
+  title: string;
+  /** Optional brand label (e.g., PILOS, MILBONA, ALESTO) */
+  brand: string | null;
+  /** Short discount badge text (e.g. "-31%", "-20%", "2 la preț de 1", "20 LEI") */
+  discountLabel: string;
+  /** Numeric percentage discount when known (e.g. 31), null for flat/bundle deals */
+  discountPercent: number | null;
+  /** Promotional price in local currency (null for %-only coupons) */
+  price: number | null;
+  /** Previous regular price before discount, if provided */
+  oldPrice: number | null;
+  /** Currency symbol (e.g. "lei") */
+  currency: string;
+  /** Packaging or unit-price subtitle (e.g. "Preț/kg: 14.58 Lei") */
+  packaging: string | null;
+  /** Lidl 7-digit article / product codes when provided */
+  productIds: string[];
+  /** Inclusive ISO start date (YYYY-MM-DD) */
+  startDate: string;
+  /** Inclusive ISO end date (YYYY-MM-DD) */
+  endDate: string;
+  /** Optional promo thumbnail URL */
+  imageUrl: string | null;
+  /** Coupon activation state (true/false for coupons, null for public weekly offers) */
+  isActivated: boolean | null;
+  /** True for receipt/cart-wide vouchers (e.g. "20 LEI off receipt") */
+  isCartWide: boolean;
+  /** Epoch ms when this offer snapshot was fetched */
+  fetchedAt: number;
+}
+
+export interface MatchedLidlOffer {
+  offer: LidlOffer;
+  validity: 'active' | 'upcoming';
+  matchReason: 'product_id' | 'staple_family' | 'token_similarity';
+}
+
 export interface BackupPayload {
   format: 'receipt-monitor-backup';
   version: 1;

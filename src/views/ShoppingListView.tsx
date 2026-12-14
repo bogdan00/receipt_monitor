@@ -1,5 +1,9 @@
 import { useMemo, useState } from 'react';
-import type { ProductForecast } from '../types/models';
+import type { MatchedLidlOffer, ProductForecast } from '../types/models';
+import {
+  formatCompactDealBadge,
+  type OfferMatchSummary,
+} from '../domain/offerMatching';
 import {
   classifyDepletionUrgency,
   isDueForShoppingList,
@@ -11,6 +15,11 @@ export interface ShoppingListViewProps {
   horizonDays: number;
   inactiveCutoffDays: number;
   maxCadenceDays: number;
+  offerMatches: OfferMatchSummary;
+  offersBusy: boolean;
+  offersError: string | null;
+  canRefreshOffers: boolean;
+  onRefreshOffers: () => void;
   onHorizonChange: (days: number) => void;
   onInactiveCutoffChange: (days: number) => void;
   onMaxCadenceChange: (days: number) => void;
@@ -37,11 +46,22 @@ const MAX_CADENCE_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
   { value: 0, label: 'All frequencies (No limit)' },
 ];
 
+function getOfferBadgeClass(matched: MatchedLidlOffer): string {
+  if (matched.validity === 'upcoming') return 'offer-badge offer-badge-upcoming';
+  if (matched.offer.source === 'lidl_plus_coupon') return 'offer-badge offer-badge-coupon';
+  return 'offer-badge';
+}
+
 export function ShoppingListView({
   forecasts,
   horizonDays,
   inactiveCutoffDays,
   maxCadenceDays,
+  offerMatches,
+  offersBusy,
+  offersError,
+  canRefreshOffers,
+  onRefreshOffers,
   onHorizonChange,
   onInactiveCutoffChange,
   onMaxCadenceChange,
@@ -60,9 +80,26 @@ export function ShoppingListView({
     [forecasts, horizonDays],
   );
 
+  const stockUpDealItems = useMemo(() => {
+    const dueKeys = new Set(dueItems.map((i) => i.productKey));
+    return forecasts.filter(
+      (item) =>
+        !item.ignored &&
+        !dueKeys.has(item.productKey) &&
+        item.urgency === 'stocked' &&
+        offerMatches.activeDealProductKeys.has(item.productKey),
+    );
+  }, [dueItems, forecasts, offerMatches]);
+
   const inactiveCount = useMemo(
     () => forecasts.filter((item) => !item.ignored && isInactiveUrgency(item.urgency)).length,
     [forecasts],
+  );
+
+  const dueWithDealsCount = useMemo(
+    () =>
+      dueItems.filter((item) => offerMatches.anyDealProductKeys.has(item.productKey)).length,
+    [dueItems, offerMatches],
   );
 
   const uncheckedCount = dueItems.filter((i) => !i.checkedOnShoppingList).length;
@@ -70,12 +107,13 @@ export function ShoppingListView({
   const handleCopy = async () => {
     const lines = dueItems
       .filter((i) => !i.checkedOnShoppingList)
-      .map(
-        (i) =>
-          `- ${i.displayName} (buy ~${Math.round(i.lastPurchaseQty * 100) / 100} ${i.unit}${
-            i.predictedRunoutDate ? `, out ${i.predictedRunoutDate}` : ''
-          })`,
-      );
+      .map((i) => {
+        const deals = offerMatches.matchesByProductKey.get(i.productKey) ?? [];
+        const dealSuffix = deals.length > 0 ? ` [${formatCompactDealBadge(deals[0])}]` : '';
+        return `- ${i.displayName} (buy ~${Math.round(i.lastPurchaseQty * 100) / 100} ${i.unit}${
+          i.predictedRunoutDate ? `, out ${i.predictedRunoutDate}` : ''
+        })${dealSuffix}`;
+      });
     const text = lines.length > 0 ? lines.join('\n') : 'Pantry is stocked!';
     try {
       await navigator.clipboard.writeText(text);
@@ -85,8 +123,58 @@ export function ShoppingListView({
     }
   };
 
+  const showDealsBanner =
+    canRefreshOffers ||
+    offerMatches.activeOfferCount > 0 ||
+    offerMatches.upcomingOfferCount > 0 ||
+    offerMatches.cartVouchers.length > 0;
+
   return (
     <div className="card-stack" data-testid="shopping-list-view">
+      {showDealsBanner && (
+        <section className="card card-stack" data-testid="shopping-deals-banner">
+          <div className="row-between">
+            <div style={{ minWidth: 0 }}>
+              <h2 className="section-title">Active Lidl Offers &amp; Coupons</h2>
+              <p className="muted-text">
+                {offerMatches.activeOfferCount > 0 || offerMatches.upcomingOfferCount > 0
+                  ? `${dueWithDealsCount} on your list + ${stockUpDealItems.length} stocked staple(s) on sale right now.`
+                  : 'Check active weekly Lidl offers & your personal Lidl Plus coupons.'}
+              </p>
+            </div>
+            {canRefreshOffers && (
+              <button
+                type="button"
+                className="btn-subtle"
+                style={{ minHeight: 36, padding: '6px 12px', flexShrink: 0 }}
+                disabled={offersBusy}
+                onClick={onRefreshOffers}
+                data-testid="shop-refresh-deals-btn"
+              >
+                {offersBusy ? 'Checking…' : 'Refresh Deals'}
+              </button>
+            )}
+          </div>
+
+          {offerMatches.cartVouchers.length > 0 && (
+            <div className="voucher-strip" data-testid="cart-vouchers-strip">
+              {offerMatches.cartVouchers.map(({ offer }) => (
+                <span key={offer.id} className="offer-badge offer-badge-coupon">
+                  {offer.discountLabel} · {offer.title}
+                  {offer.isActivated ? ' ✓' : ''}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {offersError && (
+            <div className="banner banner-warning" data-testid="shop-deals-error">
+              {offersError}
+            </div>
+          )}
+        </section>
+      )}
+
       <section className="card card-stack">
         <div className="row-between">
           <div>
@@ -189,10 +277,15 @@ export function ShoppingListView({
         ) : (
           dueItems.map((item) => {
             const meta = classifyDepletionUrgency(item.urgency);
+            const itemDeals = offerMatches.matchesByProductKey.get(item.productKey) ?? [];
+            const hasActiveDeal = itemDeals.some((d) => d.validity === 'active');
+            const rowClasses = ['shopping-row'];
+            if (item.checkedOnShoppingList) rowClasses.push('checked');
+            if (hasActiveDeal) rowClasses.push('card-has-deal');
             return (
               <div
                 key={item.productKey}
-                className={`shopping-row ${item.checkedOnShoppingList ? 'checked' : ''}`}
+                className={rowClasses.join(' ')}
                 data-testid={`shopping-row-${item.productKey}`}
               >
                 <input
@@ -224,6 +317,19 @@ export function ShoppingListView({
                         <span>{item.clusteredVariants.length} variants</span>
                       )}
                     </div>
+                    {itemDeals.length > 0 && (
+                      <div className="offer-badge-row">
+                        {itemDeals.slice(0, 2).map((deal) => (
+                          <span
+                            key={deal.offer.id}
+                            className={getOfferBadgeClass(deal)}
+                            data-testid="shop-offer-badge"
+                          >
+                            {formatCompactDealBadge(deal)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </button>
                 <span className={`pill pill-${meta.tone}`}>{meta.shortLabel}</span>
@@ -232,6 +338,56 @@ export function ShoppingListView({
           })
         )}
       </div>
+
+      {stockUpDealItems.length > 0 && (
+        <section className="card card-stack" data-testid="stock-up-deals-section">
+          <div className="row-between">
+            <div>
+              <h3 className="section-title" style={{ fontSize: 15 }}>
+                Stock Up — Your Staples on Sale Now
+              </h3>
+              <p className="muted-text">
+                Currently stocked at home, but discounted at Lidl right now.
+              </p>
+            </div>
+            <span className="offer-badge">{stockUpDealItems.length} deals</span>
+          </div>
+          <div className="card-stack">
+            {stockUpDealItems.map((item) => {
+              const itemDeals = offerMatches.matchesByProductKey.get(item.productKey) ?? [];
+              return (
+                <button
+                  key={item.productKey}
+                  type="button"
+                  className="product-card card-has-deal"
+                  data-testid={`stock-up-deal-${item.productKey}`}
+                  onClick={() => onSelectProduct(item.productKey)}
+                >
+                  <div className="product-card-top">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="product-name">{item.displayName}</div>
+                      <div className="product-meta">
+                        <span>{item.category}</span>
+                        {item.daysRemaining !== null && (
+                          <span>~{Math.round(item.daysRemaining)}d left</span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="pill pill-success">Stocked</span>
+                  </div>
+                  <div className="offer-badge-row">
+                    {itemDeals.slice(0, 2).map((deal) => (
+                      <span key={deal.offer.id} className={getOfferBadgeClass(deal)}>
+                        {formatCompactDealBadge(deal)}
+                      </span>
+                    ))}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

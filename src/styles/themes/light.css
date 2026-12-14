@@ -47,5 +47,14 @@
   --chart-series-4: #dc2626;
   --chart-series-5: #7c3aed;
   --chart-series-6: #0891b2;
+
+  --offer-bg: #fff7ed;
+  --offer-fg: #c2410c;
+  --offer-border: #fdba74;
+  --offer-card-border: #f97316;
+
+  --offer-coupon-bg: #eff6ff;
+  --offer-coupon-fg: #0050aa;
+  --offer-coupon-border: #93c5fd;
 }
 

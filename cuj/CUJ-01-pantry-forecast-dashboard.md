@@ -14,19 +14,26 @@ Let household members immediately see which Lidl staples (milk, eggs, bread, yog
 4. Users can filter by urgency chip (`All`, `Need Soon`, `Stocked`, `Learning`, `Inactive`) or search by Romanian/English product name (e.g., `"Lapte"`). Searching also surfaces matching inactive/seasonal items so users can find and pin them anytime.
 5. Users can adjust the **Shopping Horizon** (1–14 days), **Max Overdue Limit** (`30`, `60`, `90` default, `180`, `365` days overdue, or `Off`), and **Regular Staples Cadence / Max Days Between Buys** (`14`, `30`, `45`, `60` default, `90`, `180` days, or `All frequencies / No limit`) in **Settings** or on the **Shopping List** tab; changes update Pantry and Shopping List live and persist across reloads.
 6. Unpinned items that are either overdue by more than the Max Overdue Limit (default **90 days**) OR bought less frequently than the Max Days Between Buys (default **60 days** — including old one-time purchases older than that window) automatically move into the quiet `Inactive` bucket (unless the user explicitly marked them **Out Now** or **Pinned** them).
-7. Users can toggle between **Light** and **Pitch OLED** themes in the header/settings; the selected theme persists across reloads with zero flash.
+7. **Active Lidl Offers & Personal Coupons Highlighting:**
+   - When active weekly Lidl store offers and/or personal Lidl Plus coupons are fetched via `/offers` (auto-refreshed on Lidl sync or via the **Refresh Deals** button on **Shopping List** / **Pantry**), matching household staples are highlighted in place across **Pantry**, **Shopping List**, and **Product Detail**:
+     - **Pantry Dashboard** displays an **`On Deal (N)`** filter chip and renders highlighted discount badges (e.g., `-31% · 14.99 lei` or `Coupon -20%`) directly on matching staple cards.
+     - **Shopping List** highlights due staples that are currently on sale or have a Lidl Plus coupon, displays any active cart-wide vouchers (e.g., `20 LEI off receipt`), and surfaces a **Stock Up — Stocked Staples on Sale** section for regular staples that are currently discounted even if not yet due.
+     - **Product Detail** lists every matched active/upcoming offer and coupon with promo price vs regular price, validity dates, and whether a Lidl Plus coupon is already **Activated ✓** or still needs activation in the Lidl Plus app.
+8. Users can toggle between **Light** and **Pitch OLED** themes in the header/settings; the selected theme persists across reloads with zero flash.
 
 ## Edge Cases
 - Compact mobile (`360×740`) layout has zero horizontal overflow and all visible text inputs have `font-size >= 16px` (preventing iOS focus zoom).
 - Recent single-purchase items (within the configured cadence window) display `Learning` (`insufficient_data`) instead of fabricated runout dates; older one-time purchases beyond the cadence window move to `Inactive`.
 - Infrequent recurring items (e.g. bought once every 100 days) are hidden from active Pantry and Shopping List when the cadence limit is below 100 days, and reappear immediately when the user raises the limit, chooses `All frequencies`, or pins the staple.
 - Setting the limits to `Off` (`0`) restores all overdue / infrequent items into active alerts and the Shopping List live in place.
+- Expired offers are automatically excluded; culinary mismatches (e.g. pickled cucumbers vs fresh cucumbers, Mascarpone vs sliced cheese) never attach false deal badges.
 
 ## Acceptance Criteria
 - [ ] Empty state renders cleanly and loads sample pantry in place with milk and household staples forecasted.
 - [ ] Overdue items sort by overdue days ascending (most recently depleted first) and never exceed the configured max overdue limit unless pinned.
 - [ ] Infrequent items (avg interval > configured max cadence days) move to `Inactive`, update live when the setting changes, persist across reload, and can be restored via Pin.
-- [ ] Search and urgency filters (including `Inactive`) update the displayed staple list accurately.
+- [ ] Search and urgency filters (including `Inactive` and `On Deal`) update the displayed staple list accurately.
+- [ ] Fetching active Lidl offers & coupons highlights matching staples live on Pantry, Shopping List (including cart vouchers & Stock-Up deals), and Product Detail, and persists cached deals across reload.
 - [ ] Adjusting the shopping horizon, max overdue limit, and max cadence updates the auto-generated Shopping List count and items live and persists across reload.
 - [ ] Pinning an inactive staple restores it into active alerts immediately.
 - [ ] Checking off an item on the Shopping List updates its checked state cleanly.

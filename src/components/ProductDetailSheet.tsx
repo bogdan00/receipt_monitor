@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import type { ProductAlias, ProductForecast } from '../types/models';
+import type { MatchedLidlOffer, ProductAlias, ProductForecast } from '../types/models';
 import { formatDisplayName } from '../domain/normalization';
+import { formatOfferDateRange } from '../domain/offerMatching';
 import {
   buildProductDebugSnapshot,
   formatInactiveReasonMessage,
@@ -12,6 +13,7 @@ export interface ProductDetailSheetProps {
   product: ProductForecast;
   allForecasts: ProductForecast[];
   aliases: ProductAlias[];
+  matchedOffers?: readonly MatchedLidlOffer[];
   onClose: () => void;
   onMarkOutNow: (productKey: string) => Promise<void>;
   onRestockToday: (product: ProductForecast) => Promise<void>;
@@ -32,6 +34,7 @@ export function ProductDetailSheet({
   product,
   allForecasts,
   aliases,
+  matchedOffers = [],
   onClose,
   onMarkOutNow,
   onRestockToday,
@@ -158,6 +161,68 @@ export function ProductDetailSheet({
               {formatInactiveReasonMessage(product)} Tap <strong>Pin Staple</strong> or{' '}
               <strong>Bought Today</strong> to reactivate it.
             </span>
+          </div>
+        )}
+
+        {matchedOffers.length > 0 && (
+          <div className="card card-stack" data-testid="product-active-offers">
+            <div className="row-between">
+              <h3 className="section-title" style={{ fontSize: 15 }}>
+                Active Lidl Offers &amp; Coupons
+              </h3>
+              <span className="offer-badge">{matchedOffers.length} matched</span>
+            </div>
+            <div className="card-stack">
+              {matchedOffers.map(({ offer, validity }) => {
+                const isCoupon = offer.source === 'lidl_plus_coupon';
+                const dateRange = formatOfferDateRange(offer.startDate, offer.endDate);
+                return (
+                  <div
+                    key={offer.id}
+                    className={isCoupon ? 'offer-detail-item is-coupon' : 'offer-detail-item'}
+                    data-testid="detail-offer-row"
+                  >
+                    <div className="row-between">
+                      <span
+                        className={isCoupon ? 'offer-badge offer-badge-coupon' : 'offer-badge'}
+                      >
+                        {isCoupon ? 'Lidl Plus Coupon' : 'Weekly Offer'} ·{' '}
+                        {offer.discountLabel || 'Deal'}
+                      </span>
+                      <span className="muted-text" style={{ fontSize: 12 }}>
+                        {validity === 'upcoming' ? `Upcoming (${dateRange})` : dateRange}
+                      </span>
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>
+                      {offer.brand ? `${offer.brand} ` : ''}
+                      {offer.title}
+                    </div>
+                    {offer.price !== null && (
+                      <div style={{ fontSize: 14, fontWeight: 700 }}>
+                        {offer.price.toFixed(2)} {offer.currency}
+                        {offer.oldPrice !== null && (
+                          <span className="offer-price-old">
+                            {offer.oldPrice.toFixed(2)} {offer.currency}
+                          </span>
+                        )}
+                        {offer.packaging && (
+                          <span className="muted-text" style={{ fontWeight: 400, marginLeft: 8 }}>
+                            {offer.packaging}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {isCoupon && (
+                      <div className="muted-text" style={{ fontSize: 12 }}>
+                        {offer.isActivated
+                          ? 'Activated in Lidl Plus ✓ — ready to scan at checkout.'
+                          : 'Not activated yet — activate in your Lidl Plus app before checkout.'}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 

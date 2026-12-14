@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { handleProxyRequest } from '../src/handler';
+import { resetStoreKeyCacheForTests } from '../src/lidlOffers';
 import { HysteresisCircuitBreaker } from '../src/retryPolicy';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -797,5 +798,237 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
     );
     expect(forbidden.status).toBe(503);
     expect((forbidden.body as { error: string }).error).toContain('roles/aiplatform.user');
+  });
+
+  it('POST /offers fetches stores v4, weekly offers v4, and personal v4+v1 Lidl Plus coupons with verified headers and cart-wide tagging', async () => {
+    resetStoreKeyCacheForTests();
+    const seenCalls: Array<{ url: string; headers: Record<string, string> }> = [];
+    let storesCallCount = 0;
+
+    const fakeFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seenCalls.push({ url, headers });
+
+      if (url === 'https://stores.lidlplus.com/api/v4/RO') {
+        storesCallCount += 1;
+        return jsonResponse([
+          { storeKey: 'RO0001', isLidlPlus: false },
+          { storeKey: 'RO0088', isLidlPlus: true },
+        ]);
+      }
+      if (url === 'https://offers.lidlplus.com/app/api/v4/RO/RO0088/offers') {
+        return jsonResponse({
+          offers: [
+            {
+              id: 'w-1',
+              title: 'Cașcaval feliat',
+              brand: 'PILOS',
+              productIds: ['1234567'],
+              packaging: '300 g',
+              startValidityDate: '2026-12-14T00:00:00Z',
+              endValidityDate: '2026-12-20T23:59:59Z',
+              priceBox: {
+                discountMessage: '-22%',
+                largePartNumeric: 11.49,
+                smallPartNumeric: 14.79,
+                priceSymbol: 'lei',
+              },
+            },
+          ],
+        });
+      }
+      if (url === 'https://accounts.lidl.com/connect/token') {
+        return jsonResponse({ access_token: 'lp-access-1', refresh_token: 'lp-rt-rotated' });
+      }
+      if (url === 'https://coupons.lidlplus.com/app/api/v4/promotionslist') {
+        return jsonResponse({
+          sections: [
+            {
+              name: 'active',
+              promotions: [
+                {
+                  id: 'c-tomato',
+                  title: 'Roșii cherry',
+                  discount: { title: '20%' },
+                  validity: { start: '2026-12-14T00:00:00Z', end: '2026-12-20T23:59:59Z' },
+                  isActivated: true,
+                  articleIds: ['7654321'],
+                },
+                {
+                  id: 'c-online',
+                  title: 'Online Only Promo',
+                  isOnlineShop: true,
+                  discount: { title: '10%' },
+                },
+                {
+                  id: 'c-apology',
+                  title: 'Out of stock apology',
+                  apologizeStatus: true,
+                  discount: { title: '10%' },
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url === 'https://coupons.lidlplus.com/app/api/v1/promotionslist') {
+        return jsonResponse({
+          sections: [
+            {
+              name: 'active',
+              promotions: [
+                // Duplicate of v4 coupon -> must be deduplicated
+                {
+                  id: 'c-tomato',
+                  title: 'Roșii cherry',
+                  discount: { title: '20%' },
+                },
+                // Cart-wide voucher
+                {
+                  id: 'c-cart-20',
+                  title: 'Reducere la un bon de cumpărături de min. 250 lei',
+                  discount: { title: '20 LEI' },
+                  validity: { start: '2026-12-14T00:00:00Z', end: '2026-12-20T23:59:59Z' },
+                  isActivated: false,
+                },
+              ],
+            },
+          ],
+        });
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const res = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/offers',
+        headers: { 'x-proxy-access-key': 'secret-key' },
+        body: { country: 'RO', languageCode: 'ro-RO', refreshToken: 'rt-initial' },
+      },
+      {
+        accessKey: 'secret-key',
+        retryPolicy: {
+          maxAttempts: 2,
+          baseDelayMs: 1,
+          jitterRatio: 0,
+          sleepImpl: async () => {},
+          nowImpl: () => 1_000,
+          randomImpl: () => 0.5,
+        },
+        fetchImpl: fakeFetch,
+      },
+    );
+
+    expect(res.status).toBe(200);
+    const body = res.body as {
+      storeKey: string;
+      weeklyOfferCount: number;
+      couponCount: number;
+      refreshToken?: string;
+      offers: Array<{
+        id: string;
+        source: string;
+        discountLabel: string;
+        discountPercent: number | null;
+        isActivated: boolean | null;
+        isCartWide: boolean;
+      }>;
+    };
+
+    expect(body.storeKey).toBe('RO0088');
+    expect(body.weeklyOfferCount).toBe(1);
+    expect(body.couponCount).toBe(2);
+    expect(body.refreshToken).toBe('lp-rt-rotated');
+    expect(body.offers.map((o) => o.id)).toEqual(['offer:w-1', 'coupon:c-tomato', 'coupon:c-cart-20']);
+
+    const tomato = body.offers.find((o) => o.id === 'coupon:c-tomato');
+    expect(tomato?.discountLabel).toBe('-20%');
+    expect(tomato?.isActivated).toBe(true);
+    expect(tomato?.isCartWide).toBe(false);
+
+    const cartVoucher = body.offers.find((o) => o.id === 'coupon:c-cart-20');
+    expect(cartVoucher?.isCartWide).toBe(true);
+    expect(cartVoucher?.isActivated).toBe(false);
+
+    // Assert exact live-verified Lidl Plus mobile headers on coupon endpoints
+    const v4Call = seenCalls.find((c) => c.url === 'https://coupons.lidlplus.com/app/api/v4/promotionslist');
+    const v1Call = seenCalls.find((c) => c.url === 'https://coupons.lidlplus.com/app/api/v1/promotionslist');
+    expect(v4Call).toBeDefined();
+    expect(v1Call).toBeDefined();
+    for (const call of [v4Call!, v1Call!]) {
+      expect(call.headers.Authorization).toBe('Bearer lp-access-1');
+      expect(call.headers.Country).toBe('RO');
+      expect(call.headers['Accept-Language']).toBe('ro-RO');
+      expect(call.headers['store-id']).toBe('RO0088');
+      expect(call.headers['action-location']).toBe('app_couponslist');
+      expect(call.headers.App).toBe('com.lidlplus.app');
+      expect(call.headers['App-Version']).toBe('17.0.5');
+      expect(call.headers['Operating-System']).toBe('Android');
+    }
+
+    // Second call reuses cached storeKey (no second stores v4 request) and gracefully falls back
+    // to weekly offers if personal coupons endpoint fails transiently
+    const degraded = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/offers',
+        headers: { 'x-proxy-access-key': 'secret-key' },
+        body: { country: 'RO', refreshToken: 'rt-expired' },
+      },
+      {
+        accessKey: 'secret-key',
+        retryPolicy: {
+          maxAttempts: 1,
+          baseDelayMs: 1,
+          jitterRatio: 0,
+          sleepImpl: async () => {},
+          nowImpl: () => 2_000,
+          randomImpl: () => 0.5,
+        },
+        fetchImpl: async (url) => {
+          if (url === 'https://offers.lidlplus.com/app/api/v4/RO/RO0088/offers') {
+            return jsonResponse({
+              offers: [
+                {
+                  id: 'w-2',
+                  title: 'Lapte integral 3.5%',
+                  startValidityDate: '2026-12-14',
+                  endValidityDate: '2026-12-20',
+                  priceBox: { discountMessage: '-15%', largePartNumeric: 5.49, priceSymbol: 'lei' },
+                },
+              ],
+            });
+          }
+          if (url === 'https://accounts.lidl.com/connect/token') {
+            return new Response('invalid_grant', { status: 400 });
+          }
+          return jsonResponse({}, 500);
+        },
+      },
+    );
+
+    expect(storesCallCount).toBe(1);
+    expect(degraded.status).toBe(200);
+    const degradedBody = degraded.body as {
+      weeklyOfferCount: number;
+      couponCount: number;
+      diagnostics: string[];
+    };
+    expect(degradedBody.weeklyOfferCount).toBe(1);
+    expect(degradedBody.couponCount).toBe(0);
+    expect(degradedBody.diagnostics.length).toBeGreaterThan(0);
+
+    // Unauthorized request without X-Proxy-Access-Key returns 401 before any upstream call
+    const unauth = await handleProxyRequest(
+      { method: 'POST', path: '/offers', headers: {}, body: { country: 'RO' } },
+      {
+        accessKey: 'secret-key',
+        fetchImpl: async () => {
+          throw new Error('Should not hit upstream on 401');
+        },
+      },
+    );
+    expect(unauth.status).toBe(401);
   });
 });

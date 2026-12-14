@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppThemeId,
+  LidlOffer,
   LidlSyncMode,
   LlmProductClassification,
   ProductAlias,
@@ -20,6 +21,7 @@ import {
   loadAllData,
   PRIMARY_SYNC_CHECKPOINT_ID,
   recoverInterruptedSyncs,
+  replaceOffersCache,
   saveProductAlias,
   saveReceipt,
   saveSyncCheckpoint,
@@ -58,6 +60,7 @@ import {
   collectUnclassifiedCatalogItems,
   computePantryForecasts,
 } from './domain/forecast';
+import { matchOffersToForecasts } from './domain/offerMatching';
 import {
   createDefaultTrackedProduct,
   patchReceiptNotes,
@@ -70,6 +73,7 @@ import {
 import { generateSampleReceipts } from './domain/sampleData';
 import {
   classifyProductsViaProxy,
+  fetchOffersViaProxy,
   fetchProxySyncBatch,
   hasBundledProxyAccessKey,
   resolveProxyBaseUrl,
@@ -137,6 +141,8 @@ export function App() {
     tone: 'success' | 'danger' | 'info';
     text: string;
   } | null>(null);
+  const [offersBusy, setOffersBusy] = useState(false);
+  const [offersError, setOffersError] = useState<string | null>(null);
 
   // Synchronous refs eliminate stale-closure races when auto-syncing immediately after sign-in or pairing
   const refreshTokenRef = useRef(refreshToken);
@@ -145,6 +151,7 @@ export function App() {
   const syncModeRef = useRef(syncMode);
   const aiCategorizationEnabledRef = useRef(aiCategorizationEnabled);
   const aiClassifyInFlightRef = useRef(false);
+  const offersInFlightRef = useRef(false);
   refreshTokenRef.current = refreshToken;
   rememberSessionRef.current = rememberSession;
   countryRef.current = country;
@@ -155,6 +162,7 @@ export function App() {
   const [products, setProducts] = useState<TrackedProduct[]>([]);
   const [aliases, setAliases] = useState<ProductAlias[]>([]);
   const [llmCatalog, setLlmCatalog] = useState<LlmProductClassification[]>([]);
+  const [offers, setOffers] = useState<LidlOffer[]>([]);
   const [syncCheckpoint, setSyncCheckpoint] = useState<SyncCheckpoint>(() =>
     createDefaultSyncCheckpoint(),
   );
@@ -171,6 +179,7 @@ export function App() {
     setProducts(snapshot.products);
     setAliases(snapshot.aliases);
     setLlmCatalog(snapshot.llmCatalog);
+    setOffers(snapshot.offers);
     setSyncCheckpoint(snapshot.syncCheckpoint);
   }, []);
 
@@ -344,6 +353,62 @@ export function App() {
     [proxyAccessKey, proxyUrl, reloadFromDb],
   );
 
+  const handleRefreshOffers = useCallback(
+    async (opts: { silentIfUnavailable?: boolean } = {}) => {
+      if (offersInFlightRef.current) return;
+      const baseUrl = resolveProxyBaseUrl(proxyUrl);
+      if (!baseUrl) {
+        if (!opts.silentIfUnavailable) {
+          setOffersError('Configure a Sync Service URL under Settings → Advanced to check live deals.');
+        }
+        return;
+      }
+
+      offersInFlightRef.current = true;
+      setOffersBusy(true);
+      if (!opts.silentIfUnavailable) {
+        setOffersError(null);
+      }
+
+      try {
+        const activeCountry = countryRef.current;
+        const result = await fetchOffersViaProxy({
+          proxyUrl: baseUrl,
+          proxyAccessKey,
+          country: activeCountry,
+          languageCode: `${activeCountry.toLowerCase()}-${activeCountry}`,
+          refreshToken: refreshTokenRef.current || undefined,
+        });
+
+        if (result.rotatedRefreshToken) {
+          refreshTokenRef.current = result.rotatedRefreshToken;
+          setRefreshToken(result.rotatedRefreshToken);
+          if (rememberSessionRef.current) {
+            saveRefreshToken(result.rotatedRefreshToken);
+          }
+        }
+
+        await replaceOffersCache(result.offers);
+        await reloadFromDb();
+
+        if (!opts.silentIfUnavailable && result.diagnostics.length > 0) {
+          setOffersError(result.diagnostics[0]);
+        } else {
+          setOffersError(null);
+        }
+      } catch (err) {
+        if (!opts.silentIfUnavailable) {
+          setOffersError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        offersInFlightRef.current = false;
+        setOffersBusy(false);
+        await reloadFromDb();
+      }
+    },
+    [proxyAccessKey, proxyUrl, reloadFromDb],
+  );
+
   // Multi-batch incremental sync executor with fresh DB checkpoint reads & phase-split safety
   const executeSync = useCallback(
     async ({ signal }: { signal: AbortSignal }) => {
@@ -364,6 +429,7 @@ export function App() {
       let totalAdded = 0;
       let totalNativeOnly = 0;
       let proxySupportsAi = false;
+      let proxySupportsOffers = false;
       const allDiagnostics: string[] = [];
       let currentPage = 1;
       let currentRefresh = refreshTokenRef.current;
@@ -400,6 +466,9 @@ export function App() {
 
           if (batch.supportsAiClassify) {
             proxySupportsAi = true;
+          }
+          if (batch.supportsOffers) {
+            proxySupportsOffers = true;
           }
 
           if (batch.rotatedRefreshToken) {
@@ -459,6 +528,9 @@ export function App() {
           updatedAt: Date.now(),
         });
 
+        if (proxySupportsOffers) {
+          void handleRefreshOffers({ silentIfUnavailable: true });
+        }
         if (proxySupportsAi && aiCategorizationEnabledRef.current) {
           void runAiCategorization({ forceAll: false, silentIfUnavailable: true });
         }
@@ -477,7 +549,15 @@ export function App() {
         setSyncProgress(null);
       }
     },
-    [mlaCookie, proxyAccessKey, proxyUrl, reloadFromDb, runAiCategorization, syncCheckpoint],
+    [
+      handleRefreshOffers,
+      mlaCookie,
+      proxyAccessKey,
+      proxyUrl,
+      reloadFromDb,
+      runAiCategorization,
+      syncCheckpoint,
+    ],
   );
 
   const coordinator = useSyncCoordinator({
@@ -516,6 +596,12 @@ export function App() {
       aiCategorizationEnabled,
     ],
   );
+
+  const offerMatches = useMemo(
+    () => matchOffersToForecasts(forecasts, offers),
+    [forecasts, offers],
+  );
+  const canRefreshOffers = Boolean(resolveProxyBaseUrl(proxyUrl));
 
   const selectedProduct: ProductForecast | undefined =
     overlay.kind === 'product'
@@ -893,6 +979,11 @@ export function App() {
                 shoppingHorizonDays={horizonDays}
                 inactiveCutoffDays={inactiveCutoffDays}
                 maxCadenceDays={maxCadenceDays}
+                offerMatches={offerMatches}
+                offersBusy={offersBusy}
+                offersError={offersError}
+                canRefreshOffers={canRefreshOffers}
+                onRefreshOffers={() => void handleRefreshOffers({ silentIfUnavailable: false })}
                 onSelectProduct={(productKey) =>
                   openOverlay({ kind: 'product', productKey })
                 }
@@ -907,6 +998,11 @@ export function App() {
                 horizonDays={horizonDays}
                 inactiveCutoffDays={inactiveCutoffDays}
                 maxCadenceDays={maxCadenceDays}
+                offerMatches={offerMatches}
+                offersBusy={offersBusy}
+                offersError={offersError}
+                canRefreshOffers={canRefreshOffers}
+                onRefreshOffers={() => void handleRefreshOffers({ silentIfUnavailable: false })}
                 onHorizonChange={handleHorizonChange}
                 onInactiveCutoffChange={handleInactiveCutoffChange}
                 onMaxCadenceChange={handleMaxCadenceChange}
@@ -1016,6 +1112,7 @@ export function App() {
           product={selectedProduct}
           allForecasts={forecasts}
           aliases={aliases}
+          matchedOffers={offerMatches.matchesByProductKey.get(selectedProduct.productKey) ?? []}
           onClose={closeOverlay}
           onMarkOutNow={handleMarkOutNow}
           onRestockToday={handleRestockToday}

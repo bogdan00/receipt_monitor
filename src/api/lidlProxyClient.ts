@@ -9,7 +9,13 @@
  */
 
 import { OBFUSCATED_PROXY_KEY } from 'virtual:proxy-key';
-import type { BaseUnit, LidlSyncMode, LlmProductClassification, Receipt } from '../types/models';
+import type {
+  BaseUnit,
+  LidlOffer,
+  LidlSyncMode,
+  LlmProductClassification,
+  Receipt,
+} from '../types/models';
 import {
   DEFAULT_AUTH_FETCH_TIMEOUT_MS,
   DEFAULT_METADATA_FETCH_TIMEOUT_MS,
@@ -89,6 +95,7 @@ export interface ProxySyncBatchResponse {
   rotatedRefreshToken?: string;
   diagnostics: string[];
   supportsAiClassify?: boolean;
+  supportsOffers?: boolean;
 }
 
 export async function fetchProxySyncBatch(
@@ -189,6 +196,7 @@ export async function fetchProxySyncBatch(
         : undefined,
     diagnostics: Array.isArray(data.diagnostics) ? data.diagnostics : [],
     supportsAiClassify: Boolean((data as { supportsAiClassify?: unknown }).supportsAiClassify),
+    supportsOffers: Boolean((data as { supportsOffers?: unknown }).supportsOffers),
   };
 }
 
@@ -629,5 +637,134 @@ export async function classifyProductsViaProxy(
     classified: allClassified,
     model: lastModel,
     batchesRun: totalBatches,
+  };
+}
+
+export interface FetchOffersViaProxyRequest {
+  proxyUrl?: string;
+  proxyAccessKey?: string;
+  country: string;
+  languageCode?: string;
+  storeKey?: string;
+  refreshToken?: string;
+  signal?: AbortSignal;
+}
+
+export interface FetchOffersViaProxyResult {
+  offers: LidlOffer[];
+  storeKey: string;
+  weeklyOfferCount: number;
+  couponCount: number;
+  rotatedRefreshToken?: string;
+  diagnostics: string[];
+  fetchedAt: number;
+}
+
+interface RawOffersProxyResponse {
+  offers?: Array<Partial<LidlOffer>>;
+  storeKey?: string;
+  weeklyOfferCount?: number;
+  couponCount?: number;
+  refreshToken?: string;
+  diagnostics?: string[];
+  fetchedAt?: number;
+  error?: string;
+}
+
+/**
+ * Fetches currently active & upcoming Lidl weekly offers and (when connected)
+ * personal Lidl Plus coupons through the stateless GCP proxy (`POST /offers`).
+ */
+export async function fetchOffersViaProxy(
+  req: FetchOffersViaProxyRequest,
+): Promise<FetchOffersViaProxyResult> {
+  const baseUrl = resolveProxyBaseUrl(req.proxyUrl);
+  if (!baseUrl) {
+    throw new Error('Sync service URL is not configured. Open Advanced Settings to set it.');
+  }
+
+  const accessKey = resolveProxyAccessKey(req.proxyAccessKey);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (accessKey) {
+    headers['X-Proxy-Access-Key'] = accessKey;
+  }
+
+  const res = await fetchWithTimeout(
+    `${baseUrl}/offers`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        country: req.country,
+        languageCode: req.languageCode ?? `${req.country.toLowerCase()}-${req.country}`,
+        storeKey: req.storeKey || undefined,
+        refreshToken: req.refreshToken?.trim() || undefined,
+      }),
+      signal: req.signal,
+    },
+    { timeoutMs: DEFAULT_METADATA_FETCH_TIMEOUT_MS, label: 'Lidl active offers' },
+  );
+
+  const payload = (await res.json().catch(() => ({}))) as RawOffersProxyResponse;
+  if (!res.ok) {
+    throw new Error(payload.error || `Failed to load Lidl offers (HTTP ${res.status}).`);
+  }
+
+  const fetchedAt =
+    typeof payload.fetchedAt === 'number' && Number.isFinite(payload.fetchedAt)
+      ? payload.fetchedAt
+      : Date.now();
+  const rawList = Array.isArray(payload.offers) ? payload.offers : [];
+  const offers: LidlOffer[] = [];
+  for (const row of rawList) {
+    if (!row || typeof row.id !== 'string' || typeof row.title !== 'string') continue;
+    offers.push({
+      id: row.id,
+      source: row.source === 'lidl_plus_coupon' ? 'lidl_plus_coupon' : 'weekly_offer',
+      title: row.title,
+      brand: typeof row.brand === 'string' && row.brand.trim() ? row.brand.trim() : null,
+      discountLabel: typeof row.discountLabel === 'string' ? row.discountLabel : '',
+      discountPercent:
+        typeof row.discountPercent === 'number' && Number.isFinite(row.discountPercent)
+          ? row.discountPercent
+          : null,
+      price: typeof row.price === 'number' && Number.isFinite(row.price) ? row.price : null,
+      oldPrice:
+        typeof row.oldPrice === 'number' && Number.isFinite(row.oldPrice) ? row.oldPrice : null,
+      currency: typeof row.currency === 'string' && row.currency.trim() ? row.currency.trim() : 'lei',
+      packaging:
+        typeof row.packaging === 'string' && row.packaging.trim() ? row.packaging.trim() : null,
+      productIds: Array.isArray(row.productIds)
+        ? row.productIds.filter((x): x is string => typeof x === 'string')
+        : [],
+      startDate: typeof row.startDate === 'string' ? row.startDate : '',
+      endDate: typeof row.endDate === 'string' ? row.endDate : '',
+      imageUrl: typeof row.imageUrl === 'string' && row.imageUrl.trim() ? row.imageUrl.trim() : null,
+      isActivated: typeof row.isActivated === 'boolean' ? row.isActivated : null,
+      isCartWide: Boolean(row.isCartWide),
+      fetchedAt,
+    });
+  }
+
+  return {
+    offers,
+    storeKey: typeof payload.storeKey === 'string' ? payload.storeKey : '',
+    weeklyOfferCount:
+      typeof payload.weeklyOfferCount === 'number'
+        ? payload.weeklyOfferCount
+        : offers.filter((o) => o.source === 'weekly_offer').length,
+    couponCount:
+      typeof payload.couponCount === 'number'
+        ? payload.couponCount
+        : offers.filter((o) => o.source === 'lidl_plus_coupon').length,
+    rotatedRefreshToken:
+      typeof payload.refreshToken === 'string' && payload.refreshToken.trim()
+        ? payload.refreshToken.trim()
+        : undefined,
+    diagnostics: Array.isArray(payload.diagnostics) ? payload.diagnostics : [],
+    fetchedAt,
   };
 }

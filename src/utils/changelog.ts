@@ -12,6 +12,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    id: '2026-12-14-active-lidl-offers-and-coupons',
+    date: '2026-12-14',
+    title: 'Active Lidl Offers & Personal Coupons Highlighting',
+    highlights: [
+      'Fetches active & upcoming weekly Lidl store offers plus your personal Lidl Plus coupons directly from official Lidl Plus APIs and caches them offline in IndexedDB.',
+      'Highlights matching staples with discount badges (e.g. -31% · 14.99 lei or Coupon -20%) across Pantry, Shopping List, and Product Detail — including coupon activation status and cart-wide vouchers.',
+      'Added an On Deal filter chip on Pantry and a Stock Up section on the Shopping List so you never miss a discount on regular household staples.',
+    ],
+  },
+  {
     id: '2026-12-14-vertex-ai-gemini-categorization',
     date: '2026-12-14',
     title: 'AI Product Categorization & Staple Grouping (Vertex AI Gemini)',

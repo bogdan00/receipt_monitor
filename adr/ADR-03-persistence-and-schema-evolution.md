@@ -9,13 +9,13 @@ Receipt Monitor stores hundreds of receipts, product normalization aliases, user
 ## Decision
 1. **Split Synchronous Boot Prefs vs. IndexedDB Domain Store:**
    - Tiny synchronous boot preferences (`theme`, `shoppingHorizonDays`, `proxyUrl`, non-secret sync metadata) live in `localStorage` (`src/storage/prefs.ts`) so theme tokens apply synchronously before first paint (zero FOUC).
-   - Structured receipts (`receipts`), tracked product preferences/overrides (`products`), product alias merge rules (`aliases`), sync checkpoint records (`syncMeta`), and permanently cached AI SKU classifications (`llmCatalog`, added in IndexedDB `DB_VERSION = 2`) live in IndexedDB (`idb`) via `src/storage/db.ts`.
+   - Structured receipts (`receipts`), tracked product preferences/overrides (`products`), product alias merge rules (`aliases`), sync checkpoint records (`syncMeta`), permanently cached AI SKU classifications (`llmCatalog`, added in IndexedDB `DB_VERSION = 2`), and cached active Lidl offers & personal coupons (`offers`, added in IndexedDB `DB_VERSION = 3`) live in IndexedDB (`idb`) via `src/storage/db.ts`.
 2. **Crash & Phase-Split Recovery:**
    - `recoverInterruptedSyncs()` runs idempotently on app boot, transitioning any persisted `'syncing'` checkpoint back to `'idle'` (or `'error'` if partial) before UI interaction.
    - All persisted `SyncStatus` and `DepletionUrgency` unions are classified solely via `never`-exhaustive helpers in `src/utils/statusClassifier.ts`.
 3. **Schema-Evolution Guardrails:**
    - All entity edits flow through pure patch builders in `src/domain/entityMutations.ts` spreading `...existing` — never manual field-by-field reconstruction.
-   - `src/__tests__/modelFieldPreservation.test.ts` defines compile-time `Required<Receipt>`, `Required<TrackedProduct>`, `Required<ProductAlias>`, and `Required<LlmProductClassification>` sentinels and asserts zero field loss across edits, alias merges, and re-imports.
+   - `src/__tests__/modelFieldPreservation.test.ts` defines compile-time `Required<Receipt>`, `Required<TrackedProduct>`, `Required<ProductAlias>`, `Required<LlmProductClassification>`, and `Required<LidlOffer>` sentinels and asserts zero field loss across edits, alias merges, and re-imports.
    - Content deduplication hashes (`contentHash`) depend strictly on immutable receipt attributes (`sourceId`, `purchasedAt`, `totalAmount`, item barcodes/names/quantities) — never `updatedAt` or user notes.
 4. **EWMA Pantry Depletion Forecasting (`src/domain/forecast.ts`):**
    - Aggregates receipt line items by canonical product key (barcode `codeInput` first, then manual alias map, then optional AI / deterministic similar-item clustering, then normalized Romanian/English staple name) and normalizes quantities into base units (`L`, `kg`, `buc`).

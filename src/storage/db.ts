@@ -8,6 +8,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
   BackupPayload,
+  LidlOffer,
   LlmProductClassification,
   ProductAlias,
   Receipt,
@@ -18,7 +19,7 @@ import { mergeReceiptPreservingMetadata } from '../domain/entityMutations';
 import { isTransientSyncStatus } from '../utils/statusClassifier';
 
 const DB_NAME = 'receipt_monitor_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 export const PRIMARY_SYNC_CHECKPOINT_ID = 'primary';
 
 interface ReceiptMonitorSchema extends DBSchema {
@@ -46,6 +47,10 @@ interface ReceiptMonitorSchema extends DBSchema {
     key: string;
     value: LlmProductClassification;
   };
+  offers: {
+    key: string;
+    value: LidlOffer;
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<ReceiptMonitorSchema>> | null = null;
@@ -70,6 +75,9 @@ export function getDb(): Promise<IDBPDatabase<ReceiptMonitorSchema>> {
         }
         if (!db.objectStoreNames.contains('llmCatalog')) {
           db.createObjectStore('llmCatalog', { keyPath: 'productKey' });
+        }
+        if (!db.objectStoreNames.contains('offers')) {
+          db.createObjectStore('offers', { keyPath: 'id' });
         }
       },
     });
@@ -134,20 +142,22 @@ export interface PersistedSnapshot {
   products: TrackedProduct[];
   aliases: ProductAlias[];
   llmCatalog: LlmProductClassification[];
+  offers: LidlOffer[];
   syncCheckpoint: SyncCheckpoint;
 }
 
 export async function loadAllData(): Promise<PersistedSnapshot> {
   const db = await getDb();
   const tx = db.transaction(
-    ['receipts', 'products', 'aliases', 'llmCatalog', 'syncMeta'],
+    ['receipts', 'products', 'aliases', 'llmCatalog', 'offers', 'syncMeta'],
     'readonly',
   );
-  const [receipts, products, aliases, llmCatalog, syncMeta] = await Promise.all([
+  const [receipts, products, aliases, llmCatalog, offers, syncMeta] = await Promise.all([
     tx.objectStore('receipts').getAll(),
     tx.objectStore('products').getAll(),
     tx.objectStore('aliases').getAll(),
     tx.objectStore('llmCatalog').getAll(),
+    tx.objectStore('offers').getAll(),
     tx.objectStore('syncMeta').get(PRIMARY_SYNC_CHECKPOINT_ID),
   ]);
   await tx.done;
@@ -158,6 +168,7 @@ export async function loadAllData(): Promise<PersistedSnapshot> {
     products,
     aliases,
     llmCatalog,
+    offers,
     syncCheckpoint: syncMeta ?? createDefaultSyncCheckpoint(),
   };
 }
@@ -290,10 +301,24 @@ export async function clearLlmClassifications(): Promise<void> {
   await db.clear('llmCatalog');
 }
 
+/**
+ * Replaces the cached active Lidl offers & personal coupons snapshot atomically.
+ */
+export async function replaceOffersCache(offers: readonly LidlOffer[]): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction('offers', 'readwrite');
+  const store = tx.objectStore('offers');
+  await store.clear();
+  for (const offer of offers) {
+    await store.put(offer);
+  }
+  await tx.done;
+}
+
 export async function clearAllData(): Promise<void> {
   const db = await getDb();
   const tx = db.transaction(
-    ['receipts', 'products', 'aliases', 'llmCatalog', 'syncMeta'],
+    ['receipts', 'products', 'aliases', 'llmCatalog', 'offers', 'syncMeta'],
     'readwrite',
   );
   await Promise.all([
@@ -301,6 +326,7 @@ export async function clearAllData(): Promise<void> {
     tx.objectStore('products').clear(),
     tx.objectStore('aliases').clear(),
     tx.objectStore('llmCatalog').clear(),
+    tx.objectStore('offers').clear(),
     tx.objectStore('syncMeta').clear(),
   ]);
   await tx.done;

@@ -21,6 +21,7 @@ import {
   classifyProductsWithVertexAi,
   validateClassifyInputs,
 } from './vertexClassifier.js';
+import { fetchLidlActiveOffers } from './lidlOffers.js';
 
 export interface ProxyHttpRequest {
   method: string;
@@ -158,6 +159,7 @@ export async function handleProxyRequest(
         authRequired: expectedKey.length > 0,
         supportsHeadlessLogin: true,
         supportsAiClassify: true,
+        supportsOffers: true,
       },
     };
   }
@@ -168,7 +170,7 @@ export async function handleProxyRequest(
       headers: { ...cors, 'Content-Type': 'application/json' },
       body: {
         error:
-          'Method not allowed. Use POST /sync, /classify, /auth/login, /auth/mfa, or /oauth/exchange.',
+          'Method not allowed. Use POST /sync, /offers, /classify, /auth/login, /auth/mfa, or /oauth/exchange.',
       },
     };
   }
@@ -188,6 +190,53 @@ export async function handleProxyRequest(
     string,
     unknown
   >;
+
+  // Endpoint 0-Offers: Active weekly store offers + optional personal Lidl Plus coupons
+  if (normalizedPath.endsWith('/offers')) {
+    const country =
+      typeof body.country === 'string' && /^[A-Za-z]{2}$/.test(body.country.trim())
+        ? body.country.trim().toUpperCase()
+        : 'RO';
+    const languageCode =
+      typeof body.languageCode === 'string' && body.languageCode.trim()
+        ? body.languageCode.trim()
+        : `${country.toLowerCase()}-${country}`;
+    const storeKey = typeof body.storeKey === 'string' ? body.storeKey.trim() : undefined;
+    const refreshToken =
+      typeof body.refreshToken === 'string' ? body.refreshToken.trim() : undefined;
+
+    const outcome = await fetchLidlActiveOffers({
+      country,
+      languageCode,
+      storeKey,
+      refreshToken,
+      timeoutMs,
+      retryPolicy,
+      fetchImpl,
+    });
+
+    if (!outcome.ok) {
+      return {
+        status: outcome.status,
+        headers: { ...cors, 'Content-Type': 'application/json' },
+        body: { error: outcome.error },
+      };
+    }
+
+    return {
+      status: 200,
+      headers: { ...cors, 'Content-Type': 'application/json' },
+      body: {
+        offers: outcome.offers,
+        storeKey: outcome.storeKey,
+        weeklyOfferCount: outcome.weeklyOfferCount,
+        couponCount: outcome.couponCount,
+        refreshToken: outcome.rotatedRefreshToken,
+        diagnostics: outcome.diagnostics,
+        fetchedAt: outcome.fetchedAt,
+      },
+    };
+  }
 
   // Endpoint 0: Stateless Vertex AI Gemini product categorization & staple grouping (product names only)
   if (normalizedPath.endsWith('/classify')) {
@@ -760,6 +809,7 @@ async function handleLidlPlusSync(
       diagnostics,
       failedDetailCount: failedDetails.length,
       supportsAiClassify: true,
+      supportsOffers: true,
     },
   };
 }

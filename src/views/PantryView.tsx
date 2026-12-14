@@ -1,5 +1,9 @@
 import { useMemo, useState } from 'react';
-import type { DepletionUrgency, ProductForecast } from '../types/models';
+import type { DepletionUrgency, MatchedLidlOffer, ProductForecast } from '../types/models';
+import {
+  formatCompactDealBadge,
+  type OfferMatchSummary,
+} from '../domain/offerMatching';
 import { classifyDepletionUrgency, isInactiveUrgency } from '../utils/statusClassifier';
 
 export interface PantryViewProps {
@@ -8,12 +12,23 @@ export interface PantryViewProps {
   shoppingHorizonDays: number;
   inactiveCutoffDays: number;
   maxCadenceDays: number;
+  offerMatches: OfferMatchSummary;
+  offersBusy: boolean;
+  offersError: string | null;
+  canRefreshOffers: boolean;
+  onRefreshOffers: () => void;
   onSelectProduct: (productKey: string) => void;
   onLoadSampleData: () => Promise<void>;
   onGoToSync: () => void;
 }
 
-type FilterMode = 'all' | 'urgent' | 'stocked' | 'learning' | 'inactive';
+type FilterMode = 'all' | 'urgent' | 'deals' | 'stocked' | 'learning' | 'inactive';
+
+function getOfferBadgeClass(matched: MatchedLidlOffer): string {
+  if (matched.validity === 'upcoming') return 'offer-badge offer-badge-upcoming';
+  if (matched.offer.source === 'lidl_plus_coupon') return 'offer-badge offer-badge-coupon';
+  return 'offer-badge';
+}
 
 function formatInactiveFilterNote(inactiveCutoffDays: number, maxCadenceDays: number): string {
   const rules: string[] = [];
@@ -47,7 +62,9 @@ function matchesFilter(
   urgency: DepletionUrgency,
   filter: FilterMode,
   hasSearchQuery: boolean,
+  hasDeal: boolean,
 ): boolean {
+  if (filter === 'deals') return hasDeal;
   if (filter === 'inactive') return isInactiveUrgency(urgency);
   if (filter === 'all') {
     // Keep default All view focused on active staples; searching still surfaces inactive items
@@ -65,6 +82,11 @@ export function PantryView({
   shoppingHorizonDays,
   inactiveCutoffDays,
   maxCadenceDays,
+  offerMatches,
+  offersBusy,
+  offersError,
+  canRefreshOffers,
+  onRefreshOffers,
   onSelectProduct,
   onLoadSampleData,
   onGoToSync,
@@ -79,7 +101,8 @@ export function PantryView({
     const hasQuery = q.length > 0;
     return forecasts.filter((item) => {
       if (!showIgnored && item.ignored) return false;
-      if (!matchesFilter(item.urgency, filter, hasQuery)) return false;
+      const hasDeal = offerMatches.anyDealProductKeys.has(item.productKey);
+      if (!matchesFilter(item.urgency, filter, hasQuery, hasDeal)) return false;
       if (hasQuery) {
         const variantNames = item.clusteredVariants.map((v) => v.displayName).join(' ');
         const hay = `${item.displayName} ${variantNames} ${item.category} ${item.barcodes.join(' ')}`.toLowerCase();
@@ -87,7 +110,7 @@ export function PantryView({
       }
       return true;
     });
-  }, [forecasts, search, filter, showIgnored]);
+  }, [forecasts, search, filter, showIgnored, offerMatches]);
 
   const activeForecasts = useMemo(
     () => forecasts.filter((f) => !f.ignored),
@@ -98,7 +121,9 @@ export function PantryView({
     let urgent = 0;
     let stocked = 0;
     let inactive = 0;
+    let onDeal = 0;
     for (const item of activeForecasts) {
+      if (offerMatches.anyDealProductKeys.has(item.productKey)) onDeal += 1;
       const meta = classifyDepletionUrgency(item.urgency);
       if (meta.isActionable) urgent += 1;
       else if (item.urgency === 'stocked') stocked += 1;
@@ -108,10 +133,11 @@ export function PantryView({
       urgent,
       stocked,
       inactive,
+      onDeal,
       activeTotal: activeForecasts.length - inactive,
       total: activeForecasts.length,
     };
-  }, [activeForecasts]);
+  }, [activeForecasts, offerMatches]);
 
   const handleLoadSample = async () => {
     if (loadingSample) return;
@@ -155,6 +181,24 @@ export function PantryView({
   }
 
   const inactiveChipLabel = stats.inactive > 0 ? `Inactive (${stats.inactive})` : 'Inactive';
+  const dealsChipLabel = stats.onDeal > 0 ? `On Deal (${stats.onDeal})` : 'On Deal';
+  const filterChips: ReadonlyArray<readonly [FilterMode, string]> =
+    stats.onDeal > 0
+      ? [
+          ['all', 'All'],
+          ['urgent', 'Need Soon'],
+          ['deals', dealsChipLabel],
+          ['stocked', 'Stocked'],
+          ['learning', 'Learning'],
+          ['inactive', inactiveChipLabel],
+        ]
+      : [
+          ['all', 'All'],
+          ['urgent', 'Need Soon'],
+          ['stocked', 'Stocked'],
+          ['learning', 'Learning'],
+          ['inactive', inactiveChipLabel],
+        ];
 
   return (
     <div className="card-stack" data-testid="pantry-dashboard">
@@ -189,6 +233,38 @@ export function PantryView({
         </div>
       )}
 
+      {(canRefreshOffers || offerMatches.activeOfferCount > 0 || offerMatches.upcomingOfferCount > 0) && (
+        <div className="card card-stack" data-testid="pantry-deals-bar">
+          <div className="row-between">
+            <div style={{ minWidth: 0 }}>
+              <strong>Lidl Active Deals</strong>
+              <div className="muted-text">
+                {offerMatches.activeOfferCount > 0 || offerMatches.upcomingOfferCount > 0
+                  ? `${stats.onDeal} of your staples on deal (${offerMatches.activeOfferCount} active offers/coupons)`
+                  : 'Check this week’s Lidl offers & your personal Lidl Plus coupons.'}
+              </div>
+            </div>
+            {canRefreshOffers && (
+              <button
+                type="button"
+                className="btn-subtle"
+                style={{ minHeight: 36, padding: '6px 12px', flexShrink: 0 }}
+                disabled={offersBusy}
+                onClick={onRefreshOffers}
+                data-testid="pantry-refresh-deals-btn"
+              >
+                {offersBusy ? 'Checking…' : 'Check Deals'}
+              </button>
+            )}
+          </div>
+          {offersError && (
+            <div className="banner banner-warning" data-testid="pantry-deals-error">
+              {offersError}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="card card-stack">
         <input
           type="search"
@@ -200,15 +276,7 @@ export function PantryView({
         />
         <div className="row-between">
           <div className="chip-row" role="group" aria-label="Filter by urgency">
-            {(
-              [
-                ['all', 'All'],
-                ['urgent', 'Need Soon'],
-                ['stocked', 'Stocked'],
-                ['learning', 'Learning'],
-                ['inactive', inactiveChipLabel],
-              ] as const
-            ).map(([key, label]) => (
+            {filterChips.map(([key, label]) => (
               <button
                 key={key}
                 type="button"
@@ -248,11 +316,13 @@ export function PantryView({
           visibleForecasts.map((item) => {
             const meta = classifyDepletionUrgency(item.urgency);
             const pct = Math.round(item.stockRatio * 100);
+            const itemDeals = offerMatches.matchesByProductKey.get(item.productKey) ?? [];
+            const hasActiveDeal = itemDeals.some((d) => d.validity === 'active');
             return (
               <button
                 key={item.productKey}
                 type="button"
-                className="product-card"
+                className={hasActiveDeal ? 'product-card card-has-deal' : 'product-card'}
                 data-testid={`product-card-${item.productKey}`}
                 onClick={() => onSelectProduct(item.productKey)}
               >
@@ -282,6 +352,20 @@ export function PantryView({
                     {formatUrgencyBadge(item.urgency, item.daysRemaining)}
                   </span>
                 </div>
+
+                {itemDeals.length > 0 && (
+                  <div className="offer-badge-row" data-testid="card-offer-badges">
+                    {itemDeals.slice(0, 2).map((deal) => (
+                      <span
+                        key={deal.offer.id}
+                        className={getOfferBadgeClass(deal)}
+                        data-testid="card-offer-badge"
+                      >
+                        {formatCompactDealBadge(deal)}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 <div className="meter-track" aria-hidden="true">
                   <div

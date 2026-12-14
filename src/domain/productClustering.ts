@@ -414,7 +414,7 @@ const STAPLE_FAMILIES: readonly StapleFamilySpec[] = [
   {
     id: 'mozzarella',
     label: 'Mozzarella',
-    headStems: ['mozzarella', 'burrata'],
+    headStems: ['mozzarella', 'mozarella', 'burrata'],
     allowedCategories: ['Dairy'],
     matchAnyPosition: true,
     excludeModifiers: ['sticks', 'pane', 'paste', 'salata', 'sandvis', 'sandwich'],

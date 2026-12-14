@@ -831,3 +831,71 @@ button:disabled {
   flex-shrink: 0;
 }
 
+/* Active Lidl Offers & Personal Coupons Highlighting */
+.card-has-deal {
+  border-color: var(--offer-border);
+  box-shadow: inset 3px 0 0 var(--offer-card-border), var(--shadow-card);
+}
+
+.offer-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.offer-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  background: var(--offer-bg);
+  color: var(--offer-fg);
+  border: 1px solid var(--offer-border);
+  max-width: 100%;
+}
+
+.offer-badge-coupon {
+  background: var(--offer-coupon-bg);
+  color: var(--offer-coupon-fg);
+  border-color: var(--offer-coupon-border);
+}
+
+.offer-badge-upcoming {
+  background: var(--bg-surface-alt);
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+}
+
+.offer-detail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--offer-border);
+}
+
+.offer-detail-item.is-coupon {
+  border-color: var(--offer-coupon-border);
+}
+
+.offer-price-old {
+  text-decoration: line-through;
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-left: 6px;
+}
+
+.voucher-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+

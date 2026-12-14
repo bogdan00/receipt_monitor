@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type {
+  LidlOffer,
   LlmProductClassification,
   ProductAlias,
   Receipt,
@@ -112,6 +113,29 @@ function makeFullSentinelLlmClassification(
   return { ...base, ...overrides };
 }
 
+function makeFullSentinelLidlOffer(overrides: Partial<LidlOffer> = {}): Required<LidlOffer> {
+  const base: Required<LidlOffer> = {
+    id: 'offer:1234',
+    source: 'weekly_offer',
+    title: 'Lapte integral de vacă 3.5% 1L',
+    brand: 'PILOS',
+    discountLabel: '-20%',
+    discountPercent: 20,
+    price: 5.49,
+    oldPrice: 6.89,
+    currency: 'lei',
+    packaging: '1 L',
+    productIds: ['20010011'],
+    startDate: '2026-12-14',
+    endDate: '2026-12-20',
+    imageUrl: 'https://imgproxy.lidlplus.com/milk.png',
+    isActivated: null,
+    isCartWide: false,
+    fetchedAt: 2000,
+  };
+  return { ...base, ...overrides };
+}
+
 describe('Cross-feature model field preservation & cache-key invariance', () => {
   it('preserves every non-edited Receipt field across notes edits and re-sync merges', () => {
     const original = makeFullSentinelReceipt();
@@ -169,5 +193,15 @@ describe('Cross-feature model field preservation & cache-key invariance', () => 
       expect(updated[key]).toEqual(original[key]);
     }
     expect(updated.classifiedAt).toBe(9000);
+  });
+
+  it('enforces Required<LidlOffer> sentinel completeness across spreads', () => {
+    const original = makeFullSentinelLidlOffer();
+    const updated: LidlOffer = { ...original, fetchedAt: 9500 };
+    for (const key of Object.keys(original) as Array<keyof LidlOffer>) {
+      if (key === 'fetchedAt') continue;
+      expect(updated[key]).toEqual(original[key]);
+    }
+    expect(updated.fetchedAt).toBe(9500);
   });
 });

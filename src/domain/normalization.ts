@@ -152,7 +152,7 @@ export function inferCategory(displayName: string): string {
   const startsWithPizza = /^pizza\b/.test(n);
   if (
     !startsWithPizza &&
-    /\b(lapte|milk|iaurt|yogurt|unt|butter|branza|cascaval|smantana|kefir|sana|telemea|mozzarella|burrata|gouda|edam|cheddar|emmental|feta|parmigiano|parmezan|grana|pecorino|camembert|brie|ricotta|mascarpone|urda|halloumi)\b/.test(
+    /\b(lapte|milk|iaurt|yogurt|unt|butter|branza|cascaval|smantana|kefir|sana|telemea|mozzarella|mozarella|burrata|gouda|edam|cheddar|emmental|feta|parmigiano|parmezan|grana|pecorino|camembert|brie|ricotta|mascarpone|urda|halloumi)\b/.test(
       n,
     )
   ) {

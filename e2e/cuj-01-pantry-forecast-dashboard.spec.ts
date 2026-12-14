@@ -165,5 +165,134 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await page.getByTestId('tab-shop').click();
     await expect(page.getByTestId('shopping-row-ean:20099901')).toBeVisible();
   });
+
+  test('fetches active Lidl weekly offers & personal coupons, highlights staples across Pantry, Shopping List, and Product Detail, and persists offline', async ({
+    page,
+  }) => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const endIso = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+
+    await page.addInitScript(() => {
+      (window as unknown as Record<string, unknown>).__RECEIPT_MONITOR_PROXY_URL__ =
+        'https://mock-lidl-proxy.test';
+      (window as unknown as Record<string, unknown>).__RECEIPT_MONITOR_PROXY_KEY__ = 'test-key';
+    });
+
+    await page.route('https://mock-lidl-proxy.test/offers', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          storeKey: 'RO0088',
+          weeklyOfferCount: 1,
+          couponCount: 2,
+          diagnostics: [],
+          fetchedAt: Date.now(),
+          offers: [
+            {
+              id: 'offer:milk-1',
+              source: 'weekly_offer',
+              title: 'Lapte integral de vacă 3.5%',
+              brand: 'PILOS',
+              discountLabel: '-20%',
+              discountPercent: 20,
+              price: 5.49,
+              oldPrice: 6.89,
+              currency: 'lei',
+              packaging: '1 L',
+              productIds: ['20010011'],
+              startDate: todayIso,
+              endDate: endIso,
+              imageUrl: null,
+              isActivated: null,
+              isCartWide: false,
+            },
+            {
+              id: 'coupon:coffee-1',
+              source: 'lidl_plus_coupon',
+              title: 'Cafea boabe espresso 500g',
+              brand: 'BELLAROM',
+              discountLabel: '-15%',
+              discountPercent: 15,
+              price: null,
+              oldPrice: null,
+              currency: 'lei',
+              packaging: null,
+              productIds: ['20010055'],
+              startDate: todayIso,
+              endDate: endIso,
+              imageUrl: null,
+              isActivated: false,
+              isCartWide: false,
+            },
+            {
+              id: 'coupon:cart-20',
+              source: 'lidl_plus_coupon',
+              title: 'Reducere la un bon de cumpărături',
+              brand: null,
+              discountLabel: '20 LEI',
+              discountPercent: null,
+              price: null,
+              oldPrice: null,
+              currency: 'lei',
+              packaging: null,
+              productIds: [],
+              startDate: todayIso,
+              endDate: endIso,
+              imageUrl: null,
+              isActivated: true,
+              isCartWide: true,
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.goto('./');
+    await page.getByTestId('load-sample-btn').click();
+    await expect(page.getByTestId('pantry-dashboard')).toBeVisible();
+
+    // Tap Check Deals on Pantry and verify live in-place highlighting (no reload)
+    await expect(page.getByTestId('pantry-deals-bar')).toBeVisible();
+    await page.getByTestId('pantry-refresh-deals-btn').click();
+
+    // Milk and Coffee cards receive highlighted deal badges and On Deal filter chip appears
+    await expect(page.getByTestId('filter-deals')).toBeVisible();
+    const milkCard = page.getByTestId('product-card-ean:20010011');
+    await expect(milkCard).toHaveClass(/card-has-deal/);
+    await expect(milkCard.getByTestId('card-offer-badge')).toContainText(/-20% · 5\.49 lei/);
+
+    // Filter Pantry by On Deal -> only matched staples remain visible
+    await page.getByTestId('filter-deals').click();
+    await expect(page.getByTestId('product-card-ean:20010011')).toBeVisible();
+    await expect(page.getByTestId('product-card-ean:20010055')).toBeVisible();
+    await expect(page.getByTestId('product-card-ean:20010044')).toBeHidden();
+
+    // Open Coffee Product Detail -> shows Active Lidl Offers & Coupons panel + coupon activation notice
+    await page.getByTestId('product-card-ean:20010055').click();
+    await expect(page.getByTestId('product-active-offers')).toBeVisible();
+    await expect(page.getByTestId('product-active-offers')).toContainText(/Lidl Plus Coupon · -15%/);
+    await expect(page.getByTestId('product-active-offers')).toContainText(/Not activated yet/i);
+    await page.getByTestId('close-product-detail-btn').click();
+
+    // Switch to Shopping List -> due milk has deal badge, cart-wide voucher strip is shown,
+    // and stocked coffee appears in "Stock Up — Your Staples on Sale Now"
+    await page.getByTestId('tab-shop').click();
+    await expect(page.getByTestId('shopping-deals-banner')).toBeVisible();
+    await expect(page.getByTestId('cart-vouchers-strip')).toContainText(/20 LEI/);
+    await expect(page.getByTestId('shopping-row-ean:20010011')).toHaveClass(/card-has-deal/);
+    await expect(
+      page.getByTestId('shopping-row-ean:20010011').getByTestId('shop-offer-badge'),
+    ).toContainText(/-20%/);
+    await expect(page.getByTestId('stock-up-deals-section')).toBeVisible();
+    await expect(page.getByTestId('stock-up-deal-ean:20010055')).toContainText(/Coupon -15%/);
+
+    // Reload app -> cached offers persist offline in IndexedDB without re-fetching
+    await page.reload();
+    await expect(page.getByTestId('pantry-dashboard')).toBeVisible();
+    await expect(page.getByTestId('filter-deals')).toBeVisible();
+    await expect(page.getByTestId('product-card-ean:20010011')).toHaveClass(/card-has-deal/);
+  });
 });
 

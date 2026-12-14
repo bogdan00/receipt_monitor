@@ -6,6 +6,7 @@ import {
   loadAllData,
   PRIMARY_SYNC_CHECKPOINT_ID,
   recoverInterruptedSyncs,
+  replaceOffersCache,
   saveSyncCheckpoint,
   upsertLlmClassifications,
   upsertReceipts,
@@ -113,5 +114,47 @@ describe('IndexedDB storage layer: write-idempotency, upgrade & crash recovery',
 
     await clearLlmClassifications();
     expect((await loadAllData()).llmCatalog).toHaveLength(0);
+  });
+
+  it('replaces cached Lidl offers atomically and clears them on clearAllData', async () => {
+    const offerA = {
+      id: 'offer:1',
+      source: 'weekly_offer' as const,
+      title: 'Lapte integral 3.5%',
+      brand: 'PILOS',
+      discountLabel: '-20%',
+      discountPercent: 20,
+      price: 5.49,
+      oldPrice: 6.89,
+      currency: 'lei',
+      packaging: '1 L',
+      productIds: ['20010011'],
+      startDate: '2026-12-14',
+      endDate: '2026-12-20',
+      imageUrl: null,
+      isActivated: null,
+      isCartWide: false,
+      fetchedAt: 1000,
+    };
+    const offerB = {
+      ...offerA,
+      id: 'coupon:2',
+      source: 'lidl_plus_coupon' as const,
+      title: 'Roșii cherry',
+      brand: null,
+      price: null,
+      oldPrice: null,
+      isActivated: true,
+    };
+
+    await replaceOffersCache([offerA]);
+    expect((await loadAllData()).offers).toEqual([offerA]);
+
+    // Replacing with a new snapshot drops stale offers cleanly
+    await replaceOffersCache([offerB]);
+    expect((await loadAllData()).offers).toEqual([offerB]);
+
+    await clearAllData();
+    expect((await loadAllData()).offers).toHaveLength(0);
   });
 });
