@@ -166,11 +166,12 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await expect(page.getByTestId('shopping-row-ean:20099901')).toBeVisible();
   });
 
-  test('fetches active Lidl weekly offers & personal coupons, highlights staples across Pantry, Shopping List, and Product Detail, and persists offline', async ({
+  test('auto-checks active Lidl weekly offers & personal coupons, highlights staples across Pantry, Shopping List, and Product Detail, and serves fresh cache across reload', async ({
     page,
   }) => {
     const todayIso = new Date().toISOString().slice(0, 10);
     const endIso = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+    let offersCallCount = 0;
 
     await page.addInitScript(() => {
       (window as unknown as Record<string, unknown>).__RECEIPT_MONITOR_PROXY_URL__ =
@@ -179,6 +180,7 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     });
 
     await page.route('https://mock-lidl-proxy.test/offers', async (route) => {
+      offersCallCount += 1;
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -253,12 +255,11 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await page.getByTestId('load-sample-btn').click();
     await expect(page.getByTestId('pantry-dashboard')).toBeVisible();
 
-    // Tap Check Deals on Pantry and verify live in-place highlighting (no reload)
+    // Auto-check triggers automatically without clicking Check Deals
     await expect(page.getByTestId('pantry-deals-bar')).toBeVisible();
-    await page.getByTestId('pantry-refresh-deals-btn').click();
-
-    // Milk and Coffee cards receive highlighted deal badges and On Deal filter chip appears
     await expect(page.getByTestId('filter-deals')).toBeVisible();
+    expect(offersCallCount).toBe(1);
+
     const milkCard = page.getByTestId('product-card-ean:20010011');
     await expect(milkCard).toHaveClass(/card-has-deal/);
     await expect(milkCard.getByTestId('card-offer-badge')).toContainText(/-20% · 5\.49 lei/);
@@ -288,11 +289,16 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await expect(page.getByTestId('stock-up-deals-section')).toBeVisible();
     await expect(page.getByTestId('stock-up-deal-ean:20010055')).toContainText(/Coupon -15%/);
 
-    // Reload app -> cached offers persist offline in IndexedDB without re-fetching
+    // Reload app -> fresh cached offers persist offline with ZERO redundant /offers fetches
     await page.reload();
     await expect(page.getByTestId('pantry-dashboard')).toBeVisible();
     await expect(page.getByTestId('filter-deals')).toBeVisible();
     await expect(page.getByTestId('product-card-ean:20010011')).toHaveClass(/card-has-deal/);
+    expect(offersCallCount).toBe(1);
+
+    // Manual Check Deals still force-refreshes on demand
+    await page.getByTestId('pantry-refresh-deals-btn').click();
+    await expect.poll(() => offersCallCount).toBe(2);
   });
 });
 

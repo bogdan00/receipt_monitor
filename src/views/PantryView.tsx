@@ -13,6 +13,7 @@ export interface PantryViewProps {
   inactiveCutoffDays: number;
   maxCadenceDays: number;
   offerMatches: OfferMatchSummary;
+  offersUpdatedAt: number | null;
   offersBusy: boolean;
   offersError: string | null;
   canRefreshOffers: boolean;
@@ -20,6 +21,25 @@ export interface PantryViewProps {
   onSelectProduct: (productKey: string) => void;
   onLoadSampleData: () => Promise<void>;
   onGoToSync: () => void;
+}
+
+function formatPantryDealsSubtitle(
+  onDealCount: number,
+  activeOfferCount: number,
+  upcomingOfferCount: number,
+  offersBusy: boolean,
+  offersUpdatedAt: number | null,
+): string {
+  if (offersBusy && activeOfferCount === 0 && upcomingOfferCount === 0) {
+    return 'Auto-checking this week’s Lidl offers & coupons…';
+  }
+  if (activeOfferCount > 0 || upcomingOfferCount > 0) {
+    const timeSuffix = offersUpdatedAt
+      ? ` · Updated ${new Date(offersUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      : '';
+    return `${onDealCount} of your staples on deal (${activeOfferCount} active offers/coupons)${timeSuffix}`;
+  }
+  return 'Checks this week’s Lidl offers & your personal Lidl Plus coupons automatically.';
 }
 
 type FilterMode = 'all' | 'urgent' | 'deals' | 'stocked' | 'learning' | 'inactive';
@@ -83,6 +103,7 @@ export function PantryView({
   inactiveCutoffDays,
   maxCadenceDays,
   offerMatches,
+  offersUpdatedAt,
   offersBusy,
   offersError,
   canRefreshOffers,
@@ -240,9 +261,13 @@ export function PantryView({
             <div style={{ minWidth: 0 }}>
               <strong>Lidl Active Deals</strong>
               <div className="muted-text">
-                {offerMatches.activeOfferCount > 0 || offerMatches.upcomingOfferCount > 0
-                  ? `${stats.onDeal} of your staples on deal (${offerMatches.activeOfferCount} active offers/coupons)`
-                  : 'Check this week’s Lidl offers & your personal Lidl Plus coupons.'}
+                {formatPantryDealsSubtitle(
+                  stats.onDeal,
+                  offerMatches.activeOfferCount,
+                  offerMatches.upcomingOfferCount,
+                  offersBusy,
+                  offersUpdatedAt,
+                )}
               </div>
             </div>
             {canRefreshOffers && (

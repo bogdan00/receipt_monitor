@@ -27,6 +27,7 @@ import {
 
 const MS_PER_DAY = 86_400_000;
 const UPCOMING_PREVIEW_WINDOW_DAYS = 5;
+export const OFFERS_AUTO_REFRESH_TTL_MS = 6 * 3_600_000;
 
 export interface OfferMatchSummary {
   /** Matched active/upcoming offers keyed by ProductForecast.productKey */
@@ -49,6 +50,35 @@ function toIsoDateLocal(ms: number): string {
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+/**
+ * Returns the newest `fetchedAt` timestamp across cached Lidl offers, or `null` if none cached.
+ */
+export function getOffersCacheUpdatedAt(offers: readonly LidlOffer[]): number | null {
+  let latest = 0;
+  for (const offer of offers) {
+    if (Number.isFinite(offer.fetchedAt) && offer.fetchedAt > latest) {
+      latest = offer.fetchedAt;
+    }
+  }
+  return latest > 0 ? latest : null;
+}
+
+/**
+ * Returns true when the local offers cache should be silently refreshed in the background:
+ * - Cache is empty
+ * - Newest cached offer is older than 6 hours (`OFFERS_AUTO_REFRESH_TTL_MS`)
+ * - Newest cached offer was fetched on a different local calendar day (catches Mon/Thu promo rollovers)
+ */
+export function shouldAutoRefreshOffers(
+  offers: readonly LidlOffer[],
+  nowMs: number = Date.now(),
+): boolean {
+  const latestFetchedAt = getOffersCacheUpdatedAt(offers);
+  if (latestFetchedAt === null) return true;
+  if (nowMs - latestFetchedAt >= OFFERS_AUTO_REFRESH_TTL_MS) return true;
+  return toIsoDateLocal(latestFetchedAt) !== toIsoDateLocal(nowMs);
 }
 
 /**

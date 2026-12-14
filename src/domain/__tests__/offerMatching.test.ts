@@ -4,7 +4,10 @@ import {
   classifyOfferValidity,
   formatCompactDealBadge,
   formatOfferDateRange,
+  getOffersCacheUpdatedAt,
   matchOffersToForecasts,
+  OFFERS_AUTO_REFRESH_TTL_MS,
+  shouldAutoRefreshOffers,
 } from '../offerMatching';
 
 const NOW_MS = Date.parse('2026-12-14T12:00:00Z');
@@ -435,5 +438,31 @@ describe('Lidl Active Offer & Coupon Matching (CUJ-01)', () => {
         matchReason: 'staple_family',
       }),
     ).toBe('Starts 17.12 · -18%');
+  });
+
+  it('auto-refreshes offers when cache is empty, older than 6h, or from a previous local day', () => {
+    expect(getOffersCacheUpdatedAt([])).toBeNull();
+    expect(shouldAutoRefreshOffers([], NOW_MS)).toBe(true);
+
+    // Fresh same-day cache (2 hours old) -> do NOT re-fetch
+    const twoHoursAgo = NOW_MS - 2 * 3_600_000;
+    const freshOffer = makeOffer({ id: 'offer:fresh', title: 'Lapte', fetchedAt: twoHoursAgo });
+    expect(getOffersCacheUpdatedAt([freshOffer])).toBe(twoHoursAgo);
+    expect(shouldAutoRefreshOffers([freshOffer], NOW_MS)).toBe(false);
+
+    // Stale cache (>= 6 hours old) -> auto-refresh
+    const sixHoursAgo = NOW_MS - OFFERS_AUTO_REFRESH_TTL_MS;
+    const staleOffer = makeOffer({ id: 'offer:stale', title: 'Lapte', fetchedAt: sixHoursAgo });
+    expect(shouldAutoRefreshOffers([staleOffer], NOW_MS)).toBe(true);
+
+    // Previous calendar day (even if only 2 hours earlier across midnight) -> auto-refresh
+    const lateYesterday = new Date(2026, 11, 13, 23, 30, 0).getTime();
+    const earlyToday = new Date(2026, 11, 14, 1, 0, 0).getTime();
+    const yesterdayOffer = makeOffer({
+      id: 'offer:yesterday',
+      title: 'Lapte',
+      fetchedAt: lateYesterday,
+    });
+    expect(shouldAutoRefreshOffers([yesterdayOffer], earlyToday)).toBe(true);
   });
 });

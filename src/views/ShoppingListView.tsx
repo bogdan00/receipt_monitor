@@ -16,6 +16,7 @@ export interface ShoppingListViewProps {
   inactiveCutoffDays: number;
   maxCadenceDays: number;
   offerMatches: OfferMatchSummary;
+  offersUpdatedAt: number | null;
   offersBusy: boolean;
   offersError: string | null;
   canRefreshOffers: boolean;
@@ -25,6 +26,26 @@ export interface ShoppingListViewProps {
   onMaxCadenceChange: (days: number) => void;
   onToggleChecked: (productKey: string, checked: boolean) => Promise<void>;
   onSelectProduct: (productKey: string) => void;
+}
+
+function formatShoppingDealsSubtitle(
+  dueWithDealsCount: number,
+  stockUpCount: number,
+  activeOfferCount: number,
+  upcomingOfferCount: number,
+  offersBusy: boolean,
+  offersUpdatedAt: number | null,
+): string {
+  if (offersBusy && activeOfferCount === 0 && upcomingOfferCount === 0) {
+    return 'Auto-checking active Lidl offers & personal coupons…';
+  }
+  if (activeOfferCount > 0 || upcomingOfferCount > 0) {
+    const timeSuffix = offersUpdatedAt
+      ? ` · Updated ${new Date(offersUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      : '';
+    return `${dueWithDealsCount} on your list + ${stockUpCount} stocked staple(s) on sale now${timeSuffix}.`;
+  }
+  return 'Checks active weekly Lidl offers & your personal Lidl Plus coupons automatically.';
 }
 
 const INACTIVE_CUTOFF_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
@@ -58,6 +79,7 @@ export function ShoppingListView({
   inactiveCutoffDays,
   maxCadenceDays,
   offerMatches,
+  offersUpdatedAt,
   offersBusy,
   offersError,
   canRefreshOffers,
@@ -137,9 +159,14 @@ export function ShoppingListView({
             <div style={{ minWidth: 0 }}>
               <h2 className="section-title">Active Lidl Offers &amp; Coupons</h2>
               <p className="muted-text">
-                {offerMatches.activeOfferCount > 0 || offerMatches.upcomingOfferCount > 0
-                  ? `${dueWithDealsCount} on your list + ${stockUpDealItems.length} stocked staple(s) on sale right now.`
-                  : 'Check active weekly Lidl offers & your personal Lidl Plus coupons.'}
+                {formatShoppingDealsSubtitle(
+                  dueWithDealsCount,
+                  stockUpDealItems.length,
+                  offerMatches.activeOfferCount,
+                  offerMatches.upcomingOfferCount,
+                  offersBusy,
+                  offersUpdatedAt,
+                )}
               </p>
             </div>
             {canRefreshOffers && (

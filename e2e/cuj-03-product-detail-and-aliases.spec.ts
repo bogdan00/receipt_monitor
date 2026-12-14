@@ -193,6 +193,21 @@ test.describe('CUJ-03: Product Detail, Stock Overrides & Alias Merging', () => {
       });
     });
 
+    await page.route(`${MOCK_PROXY}/offers`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          storeKey: 'RO0088',
+          weeklyOfferCount: 0,
+          couponCount: 0,
+          diagnostics: [],
+          fetchedAt: Date.now(),
+          offers: [],
+        }),
+      });
+    });
+
     await page.goto('/');
 
     const now = Date.now();

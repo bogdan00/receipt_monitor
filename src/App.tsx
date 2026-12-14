@@ -60,7 +60,11 @@ import {
   collectUnclassifiedCatalogItems,
   computePantryForecasts,
 } from './domain/forecast';
-import { matchOffersToForecasts } from './domain/offerMatching';
+import {
+  getOffersCacheUpdatedAt,
+  matchOffersToForecasts,
+  shouldAutoRefreshOffers,
+} from './domain/offerMatching';
 import {
   createDefaultTrackedProduct,
   patchReceiptNotes,
@@ -601,7 +605,55 @@ export function App() {
     () => matchOffersToForecasts(forecasts, offers),
     [forecasts, offers],
   );
+  const offersUpdatedAt = useMemo(() => getOffersCacheUpdatedAt(offers), [offers]);
   const canRefreshOffers = Boolean(resolveProxyBaseUrl(proxyUrl));
+
+  const offersRef = useRef(offers);
+  const receiptsCountRef = useRef(receipts.length);
+  const lastAutoOffersKeyRef = useRef('');
+  offersRef.current = offers;
+  receiptsCountRef.current = receipts.length;
+
+  // Automatically check active Lidl weekly offers & personal coupons when opening the app
+  // if the cache is empty, older than 6h, from a previous calendar day, or newly paired with Lidl Plus.
+  useEffect(() => {
+    if (!bootReady || receipts.length === 0 || !canRefreshOffers) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const now = Date.now();
+    const todayKey = new Date(now).toLocaleDateString('en-CA');
+    const hasAuthToken = refreshToken.trim().length > 0;
+    const needsPersonalCoupons =
+      hasAuthToken && !offers.some((offer) => offer.source === 'lidl_plus_coupon');
+    const isStale = shouldAutoRefreshOffers(offers, now);
+
+    if (!isStale && !needsPersonalCoupons) return;
+
+    const autoKey = `${resolveProxyBaseUrl(proxyUrl)}|${country}|${hasAuthToken ? 'auth' : 'pub'}|${todayKey}`;
+    if (lastAutoOffersKeyRef.current === autoKey) return;
+    lastAutoOffersKeyRef.current = autoKey;
+
+    void handleRefreshOffers({ silentIfUnavailable: true });
+  }, [bootReady, receipts.length, canRefreshOffers, proxyUrl, country, refreshToken, offers, handleRefreshOffers]);
+
+  // Also silently refresh stale deals when the PWA returns to foreground or regains connectivity
+  useEffect(() => {
+    if (!bootReady || !canRefreshOffers) return;
+    const maybeRefreshStaleDeals = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (receiptsCountRef.current === 0) return;
+      if (!shouldAutoRefreshOffers(offersRef.current, Date.now())) return;
+      void handleRefreshOffers({ silentIfUnavailable: true });
+    };
+
+    document.addEventListener('visibilitychange', maybeRefreshStaleDeals);
+    window.addEventListener('online', maybeRefreshStaleDeals);
+    return () => {
+      document.removeEventListener('visibilitychange', maybeRefreshStaleDeals);
+      window.removeEventListener('online', maybeRefreshStaleDeals);
+    };
+  }, [bootReady, canRefreshOffers, handleRefreshOffers]);
 
   const selectedProduct: ProductForecast | undefined =
     overlay.kind === 'product'
@@ -980,6 +1032,7 @@ export function App() {
                 inactiveCutoffDays={inactiveCutoffDays}
                 maxCadenceDays={maxCadenceDays}
                 offerMatches={offerMatches}
+                offersUpdatedAt={offersUpdatedAt}
                 offersBusy={offersBusy}
                 offersError={offersError}
                 canRefreshOffers={canRefreshOffers}
@@ -999,6 +1052,7 @@ export function App() {
                 inactiveCutoffDays={inactiveCutoffDays}
                 maxCadenceDays={maxCadenceDays}
                 offerMatches={offerMatches}
+                offersUpdatedAt={offersUpdatedAt}
                 offersBusy={offersBusy}
                 offersError={offersError}
                 canRefreshOffers={canRefreshOffers}
