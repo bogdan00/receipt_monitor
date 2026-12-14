@@ -25,6 +25,7 @@ Adopt the full Stage 0 verification architecture from `dev_practices`:
 - Default `vite.config.ts` excludes `**/*.formal.test.ts` so `npm test` remains fast (~1–2s).
 - TypeScript AST guardrails in `src/__tests__/repoInvariants.test.ts` enforce zero chained/nested ternary expressions across all production `src/` and `gcp-function/src/` files, zero empty/swallowed `catch` blocks in `gcp-function/src/`, and explicit outbound header + retry/hysteresis contract assertions in `gcp-function/__tests__/handler.test.ts`.
 - Mobile reveal/navigation controls in Playwright E2E MUST verify `toBeInViewport()` and incomplete (`items.length === 0`) receipts MUST be verified to upgrade in place rather than being trapped in `knownIds`.
+- GitHub Pages publishing in `.github/workflows/ci.yml` MUST separate artifact build/upload (`build-pages`) from deployment (`deploy-pages`, `needs: [build-pages]`) and retry `actions/deploy-pages` with bounded backoff without re-uploading, preventing both the Twirp `ListArtifacts` eventual-consistency race (`actions/deploy-pages#451`) and the duplicate-artifact re-run poison pill (`actions/deploy-pages#338`).
 
 ## Consequences & Trade-offs
 - **Pros:** Structural regressions, mobile layout bugs, and slow-CPU races fail deterministically before code reaches `main`.

@@ -292,6 +292,7 @@ describe('Repository E2E, CUJ, ADR & systemic guardrail invariants', () => {
     const ciYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
     expect(ciYml).toContain('gcp-function/deploy.config.json');
     expect(ciYml).toContain('deploy-gcp-function');
+    expect(ciYml).toContain('build-pages');
     expect(ciYml).toContain('deploy-pages');
     // GitHub Actions rejects `secrets.*` inside job/step `if:` expressions
     expect(ciYml).not.toMatch(/^\s*if:.*\bsecrets\./m);
@@ -299,6 +300,23 @@ describe('Repository E2E, CUJ, ADR & systemic guardrail invariants', () => {
     expect(ciYml).not.toMatch(/actions\/(?:checkout|setup-node|upload-artifact)@v[1-4]\b/);
     expect(ciYml).toContain('npm audit');
     expect(fs.existsSync(path.join(REPO_ROOT, '.github/dependabot.yml'))).toBe(true);
+
+    // GitHub Pages build/upload and deploy MUST be separate jobs so:
+    // 1. Runner spin-up separates artifact finalization from Twirp ListArtifacts lookup (actions/deploy-pages#451)
+    // 2. "Re-run failed jobs" never re-uploads a duplicate github-pages artifact (actions/deploy-pages#338)
+    const buildPagesIdx = ciYml.indexOf('\n  build-pages:\n');
+    const deployPagesIdx = ciYml.indexOf('\n  deploy-pages:\n');
+    expect(buildPagesIdx).toBeGreaterThan(-1);
+    expect(deployPagesIdx).toBeGreaterThan(buildPagesIdx);
+    const buildPagesBlock = ciYml.slice(buildPagesIdx, deployPagesIdx);
+    const deployPagesBlock = ciYml.slice(deployPagesIdx);
+    expect(buildPagesBlock).toContain('actions/upload-pages-artifact@v5');
+    expect(buildPagesBlock).not.toContain('actions/deploy-pages');
+    expect(deployPagesBlock).toMatch(/needs:\s*\[build-pages\]/);
+    expect(deployPagesBlock).not.toContain('actions/upload-pages-artifact');
+    expect(deployPagesBlock).toContain('actions/deploy-pages@v5');
+    expect(deployPagesBlock).toContain("steps.deployment.outcome == 'failure'");
+    expect(deployPagesBlock).toContain('steps.deployment_retry_1.outputs.page_url');
 
     // Local-to-CI subpath parity: Vite and Playwright must share the same production subpath
     const viteCfg = fs.readFileSync(path.join(REPO_ROOT, 'vite.config.ts'), 'utf8');

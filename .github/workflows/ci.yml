@@ -198,13 +198,10 @@ jobs:
           # Post-deploy /health smoke check
           curl -fsSL "${PROXY_URL}/health" | grep -q '"ok":true'
 
-  deploy-pages:
+  build-pages:
     needs: [verify, deploy-gcp-function]
     if: always() && github.event_name != 'pull_request' && needs.verify.result == 'success' && (needs.deploy-gcp-function.result == 'success' || needs.deploy-gcp-function.result == 'skipped')
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -252,9 +249,53 @@ jobs:
         with:
           path: ./dist
 
-      - name: Wait for GitHub Pages artifact metadata indexing
-        run: sleep 5
-
+  deploy-pages:
+    # Separate job from build-pages so:
+    # 1. Runner spin-up provides a natural gap after upload-pages-artifact finalizes
+    #    (mitigating actions/deploy-pages#451 Twirp ListArtifacts eventual-consistency lag).
+    # 2. Clicking "Re-run failed jobs" NEVER re-runs upload-pages-artifact, avoiding the
+    #    unrecoverable `Multiple artifacts named "github-pages" ... Artifact count is 2`
+    #    poison pill (actions/deploy-pages#338).
+    needs: [build-pages]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry_1.outputs.page_url || steps.deployment_retry_2.outputs.page_url || steps.deployment_retry_3.outputs.page_url }}
+    steps:
+      # Per actions/deploy-pages#451, deploy-pages@v5 calls Twirp ListArtifacts once with no
+      # retries, and GitHub's listing index can lag up to ~45-60s after artifact finalization.
+      # Retry ONLY deploy-pages with exponential backoff (0s -> +10s -> +20s -> +40s = 70s window)
+      # while adding 0s delay on the normal happy path. Remove once actions/deploy-pages#455 ships.
       - name: Deploy to GitHub Pages
         id: deployment
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+
+      - name: Wait 10s before retrying GitHub Pages deploy (attempt 2/4)
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 10
+
+      - name: Deploy to GitHub Pages (retry 1)
+        id: deployment_retry_1
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+
+      - name: Wait 20s before retrying GitHub Pages deploy (attempt 3/4)
+        if: steps.deployment_retry_1.outcome == 'failure'
+        run: sleep 20
+
+      - name: Deploy to GitHub Pages (retry 2)
+        id: deployment_retry_2
+        if: steps.deployment_retry_1.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+
+      - name: Wait 40s before retrying GitHub Pages deploy (attempt 4/4)
+        if: steps.deployment_retry_2.outcome == 'failure'
+        run: sleep 40
+
+      - name: Deploy to GitHub Pages (retry 3)
+        id: deployment_retry_3
+        if: steps.deployment_retry_2.outcome == 'failure'
         uses: actions/deploy-pages@v5
