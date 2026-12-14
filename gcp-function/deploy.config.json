@@ -9,6 +9,8 @@
   "minInstances": 0,
   "concurrency": 1,
   "allowUnauthenticated": true,
+  "vertexAiLocation": "eu",
+  "vertexAiModel": "gemini-3.5-flash-lite",
   "allowedOrigins": [
     "https://bogdan00.github.io",
     "http://localhost:5173",

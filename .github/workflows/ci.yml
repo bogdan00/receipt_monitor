@@ -123,6 +123,8 @@ jobs:
               `concurrency=${cfg.concurrency}`,
               `allow_unauthenticated=${cfg.allowUnauthenticated ? "true" : "false"}`,
               `allowed_origins=${(cfg.allowedOrigins || []).join(",")}`,
+              `vertex_ai_location=${cfg.vertexAiLocation || "eu"}`,
+              `vertex_ai_model=${cfg.vertexAiModel || "gemini-3.5-flash-lite"}`,
             ];
             fs.appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n");
           '
@@ -161,7 +163,7 @@ jobs:
             AUTH_FLAG="--allow-unauthenticated"
           fi
 
-          ENV_VARS="^|^ALLOWED_ORIGINS=${{ steps.cfg.outputs.allowed_origins }}"
+          ENV_VARS="^|^ALLOWED_ORIGINS=${{ steps.cfg.outputs.allowed_origins }}|GCP_PROJECT_ID=${{ vars.GCP_PROJECT_ID }}|VERTEX_AI_LOCATION=${{ steps.cfg.outputs.vertex_ai_location }}|VERTEX_AI_MODEL=${{ steps.cfg.outputs.vertex_ai_model }}"
           if [[ -n "${PROXY_ACCESS_KEY}" ]]; then
             ENV_VARS="${ENV_VARS}|PROXY_ACCESS_KEY=${PROXY_ACCESS_KEY}"
           fi

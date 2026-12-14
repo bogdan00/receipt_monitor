@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   clearAllData,
+  clearLlmClassifications,
   deleteReceiptById,
   loadAllData,
   PRIMARY_SYNC_CHECKPOINT_ID,
   recoverInterruptedSyncs,
   saveSyncCheckpoint,
+  upsertLlmClassifications,
   upsertReceipts,
 } from '../db';
 import { parseLidlMlaTicket, parseLidlPlusTicket } from '../../domain/receiptParser';
@@ -86,5 +88,30 @@ describe('IndexedDB storage layer: write-idempotency, upgrade & crash recovery',
     // Calling recoverInterruptedSyncs again is idempotent
     const again = await recoverInterruptedSyncs(3000);
     expect(again.status).toBe('partial_error');
+  });
+
+  it('persists llmCatalog classifications write-idempotently and clears cleanly', async () => {
+    const entry = {
+      productKey: 'ean:20010011',
+      sourceName: 'PAINEA CAMPIONILOR',
+      category: 'Bakery',
+      stapleGroup: 'Paine',
+      cleanName: 'Painea Campionilor',
+      model: 'gemini-3.5-flash-lite',
+      schemaVersion: 1,
+      classifiedAt: 1000,
+    };
+
+    const first = await upsertLlmClassifications([entry]);
+    expect(first).toEqual({ writtenCount: 1, skippedCount: 0 });
+
+    // Re-upserting identical classification issues 0 IndexedDB writes
+    const second = await upsertLlmClassifications([{ ...entry, classifiedAt: 5000 }]);
+    expect(second).toEqual({ writtenCount: 0, skippedCount: 1 });
+
+    expect((await loadAllData()).llmCatalog).toHaveLength(1);
+
+    await clearLlmClassifications();
+    expect((await loadAllData()).llmCatalog).toHaveLength(0);
   });
 });

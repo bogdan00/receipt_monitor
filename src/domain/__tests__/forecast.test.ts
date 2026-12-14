@@ -355,6 +355,85 @@ describe('Pantry Depletion Forecasting Engine', () => {
     expect(ham!.daysRemaining).toBe(4);
     expect(ham!.urgency).toBe('running_low');
   });
+
+  it('applies cached LLM categories & staple groups while preserving Manual Override > LLM > Deterministic precedence', () => {
+    const receipts: Receipt[] = [
+      makeMilkReceipt('L1', 14, 1, '9990001', 'MILBONA DELICE 150G'),
+      makeMilkReceipt('L2', 7, 1, '9990002', 'CHEF SELECT TILSITER 150G'),
+      makeMilkReceipt('L3', 1, 1, '9990001', 'MILBONA DELICE 150G'),
+    ];
+
+    const llmCatalog = [
+      {
+        productKey: 'ean:9990001',
+        sourceName: 'MILBONA DELICE 150G',
+        category: 'Dairy',
+        stapleGroup: 'Branza Feliata',
+        cleanName: 'Milbona Delice',
+        model: 'gemini-3.5-flash-lite',
+        schemaVersion: 1,
+        classifiedAt: NOW_MS,
+      },
+      {
+        productKey: 'ean:9990002',
+        sourceName: 'CHEF SELECT TILSITER 150G',
+        category: 'Dairy',
+        stapleGroup: 'Branza Feliata',
+        cleanName: 'Tilsiter Felii',
+        model: 'gemini-3.5-flash-lite',
+        schemaVersion: 1,
+        classifiedAt: NOW_MS,
+      },
+    ];
+
+    // 1. With LLM enabled: two cryptic Lidl private-label SKUs cluster into "Branza Feliata" under Dairy
+    const withLlm = computePantryForecasts(receipts, [], [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      llmCatalog,
+      enableLlmClassification: true,
+    });
+    expect(withLlm).toHaveLength(1);
+    expect(withLlm[0].displayName).toBe('Branza Feliata');
+    expect(withLlm[0].category).toBe('Dairy');
+    expect(withLlm[0].purchaseCount).toBe(3);
+    expect(withLlm[0].debug.clusterMethod).toBe('llm_staple_group');
+    expect(withLlm[0].debug.llmModel).toBe('gemini-3.5-flash-lite');
+
+    // 2. Manual Keep Separate (excludeFromClustering) overrides LLM grouping
+    const keptSeparate: TrackedProduct[] = [
+      {
+        productKey: 'ean:9990002',
+        displayName: 'Tilsiter Preferat',
+        category: 'Snacks & Sweets',
+        pinned: false,
+        ignored: false,
+        checkedOnShoppingList: false,
+        excludeFromClustering: true,
+        updatedAt: NOW_MS,
+      },
+    ];
+    const withOverride = computePantryForecasts(receipts, keptSeparate, [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      llmCatalog,
+      enableLlmClassification: true,
+    });
+    expect(withOverride).toHaveLength(2);
+    const manualItem = withOverride.find((f) => f.productKey === 'ean:9990002');
+    expect(manualItem?.displayName).toBe('Tilsiter Preferat');
+    expect(manualItem?.category).toBe('Snacks & Sweets');
+
+    // 3. Disabling LLM falls back cleanly to deterministic offline rules
+    const withoutLlm = computePantryForecasts(receipts, [], [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      llmCatalog,
+      enableLlmClassification: false,
+    });
+    expect(withoutLlm).toHaveLength(2);
+    expect(withoutLlm[0].debug.llmModel).toBeNull();
+  });
 });
 
 

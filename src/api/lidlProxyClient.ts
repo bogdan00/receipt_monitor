@@ -9,7 +9,7 @@
  */
 
 import { OBFUSCATED_PROXY_KEY } from 'virtual:proxy-key';
-import type { LidlSyncMode, Receipt } from '../types/models';
+import type { BaseUnit, LidlSyncMode, LlmProductClassification, Receipt } from '../types/models';
 import {
   DEFAULT_AUTH_FETCH_TIMEOUT_MS,
   DEFAULT_METADATA_FETCH_TIMEOUT_MS,
@@ -88,6 +88,7 @@ export interface ProxySyncBatchResponse {
   totalCount: number;
   rotatedRefreshToken?: string;
   diagnostics: string[];
+  supportsAiClassify?: boolean;
 }
 
 export async function fetchProxySyncBatch(
@@ -187,6 +188,7 @@ export async function fetchProxySyncBatch(
         ? data.refreshToken.trim()
         : undefined,
     diagnostics: Array.isArray(data.diagnostics) ? data.diagnostics : [],
+    supportsAiClassify: Boolean((data as { supportsAiClassify?: unknown }).supportsAiClassify),
   };
 }
 
@@ -461,5 +463,171 @@ export async function generateLidlPlusPkceSession(
   return {
     authUrl: `https://accounts.lidl.com/connect/authorize?${params.toString()}`,
     codeVerifier,
+  };
+}
+
+export interface ClassifyCatalogBatchInput {
+  productKey: string;
+  sourceName: string;
+  unit: BaseUnit;
+}
+
+export interface ClassifyCatalogProgress {
+  completed: number;
+  total: number;
+  batchIndex: number;
+  totalBatches: number;
+}
+
+export interface ClassifyProductsRequest {
+  proxyUrl?: string;
+  proxyAccessKey?: string;
+  items: readonly ClassifyCatalogBatchInput[];
+  batchSize?: number;
+  signal?: AbortSignal;
+  onBatchComplete?: (
+    batchEntries: LlmProductClassification[],
+    progress: ClassifyCatalogProgress,
+  ) => Promise<void> | void;
+}
+
+export interface ClassifyProductsResult {
+  classified: LlmProductClassification[];
+  model: string;
+  batchesRun: number;
+}
+
+interface RawClassifyResponse {
+  model?: string;
+  location?: string;
+  schemaVersion?: number;
+  items?: Array<{
+    id?: string;
+    category?: string;
+    stapleGroup?: string | null;
+    cleanName?: string;
+  }>;
+  error?: string;
+}
+
+const DEFAULT_CLASSIFY_BATCH_SIZE = 50;
+const DEFAULT_CLASSIFY_TIMEOUT_MS = 40_000;
+
+/**
+ * Classifies unseen receipt SKUs in bounded batches via `POST /classify` (Vertex AI Gemini).
+ *
+ * Privacy invariant: sends ONLY opaque batch index + product name + unit (never barcodes,
+ * prices, receipt dates, store addresses, or credentials).
+ */
+export async function classifyProductsViaProxy(
+  req: ClassifyProductsRequest,
+): Promise<ClassifyProductsResult> {
+  if (req.items.length === 0) {
+    return { classified: [], model: '', batchesRun: 0 };
+  }
+
+  const baseUrl = resolveProxyBaseUrl(req.proxyUrl);
+  if (!baseUrl) {
+    throw new Error('Sync service URL is not configured. Open Advanced Settings to set it.');
+  }
+
+  const accessKey = resolveProxyAccessKey(req.proxyAccessKey);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (accessKey) {
+    headers['X-Proxy-Access-Key'] = accessKey;
+  }
+
+  const chunkSize = Math.max(1, Math.min(60, req.batchSize ?? DEFAULT_CLASSIFY_BATCH_SIZE));
+  const total = req.items.length;
+  const totalBatches = Math.ceil(total / chunkSize);
+  const allClassified: LlmProductClassification[] = [];
+  let lastModel = '';
+
+  for (let batchIdx = 0; batchIdx < totalBatches; batchIdx += 1) {
+    const start = batchIdx * chunkSize;
+    const chunk = req.items.slice(start, start + chunkSize);
+
+    // Strip productKey / barcodes: send only opaque index + product name + unit
+    const wireItems = chunk.map((item, idx) => ({
+      id: String(idx),
+      name: item.sourceName,
+      unit: item.unit,
+    }));
+
+    const res = await fetchWithTimeout(
+      `${baseUrl}/classify`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ items: wireItems }),
+        signal: req.signal,
+      },
+      { timeoutMs: DEFAULT_CLASSIFY_TIMEOUT_MS, label: 'AI product categorization' },
+    );
+
+    const payload = (await res.json().catch(() => ({}))) as RawClassifyResponse;
+    if (!res.ok) {
+      throw new Error(
+        payload.error || `AI categorization failed with HTTP ${res.status}.`,
+      );
+    }
+
+    const model = typeof payload.model === 'string' && payload.model.trim()
+      ? payload.model.trim()
+      : 'gemini-3.5-flash-lite';
+    lastModel = model;
+    const schemaVersion =
+      typeof payload.schemaVersion === 'number' && Number.isFinite(payload.schemaVersion)
+        ? payload.schemaVersion
+        : 1;
+    const now = Date.now();
+
+    const batchEntries: LlmProductClassification[] = [];
+    const returned = Array.isArray(payload.items) ? payload.items : [];
+    for (const row of returned) {
+      const idx = typeof row.id === 'string' ? Number(row.id) : Number.NaN;
+      if (!Number.isInteger(idx) || idx < 0 || idx >= chunk.length) continue;
+      const original = chunk[idx];
+      const category =
+        typeof row.category === 'string' && row.category.trim() ? row.category.trim() : 'Other';
+      const stapleGroup =
+        typeof row.stapleGroup === 'string' && row.stapleGroup.trim()
+          ? row.stapleGroup.trim()
+          : null;
+      const cleanName =
+        typeof row.cleanName === 'string' && row.cleanName.trim()
+          ? row.cleanName.trim()
+          : undefined;
+
+      batchEntries.push({
+        productKey: original.productKey,
+        sourceName: original.sourceName,
+        category,
+        stapleGroup,
+        cleanName,
+        model,
+        schemaVersion,
+        classifiedAt: now,
+      });
+    }
+
+    allClassified.push(...batchEntries);
+    if (req.onBatchComplete) {
+      await req.onBatchComplete(batchEntries, {
+        completed: Math.min(total, start + chunk.length),
+        total,
+        batchIndex: batchIdx + 1,
+        totalBatches,
+      });
+    }
+  }
+
+  return {
+    classified: allClassified,
+    model: lastModel,
+    batchesRun: totalBatches,
   };
 }

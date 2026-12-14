@@ -627,4 +627,175 @@ describe('GCP Cloud Function Lidl Receipt Proxy handler', () => {
     expect(detailFailRes.status).toBe(503);
     expect((detailFailRes.body as { error: string }).error).toMatch(/Failed to fetch receipt details after retries/i);
   });
+
+  it('POST /classify calls Vertex AI EU gemini-3.5-flash-lite with Metadata token, strict responseSchema, retries 503, and sanitizes categories', async () => {
+    let vertexUrlSeen = '';
+    let vertexAuthHeader = '';
+    const capturedVertexBodies: Array<Record<string, unknown>> = [];
+    let metadataFlavorSeen = '';
+    let vertexAttempts = 0;
+
+    const res = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/classify',
+        headers: { 'x-proxy-access-key': 'secret-key' },
+        body: {
+          items: [
+            { id: '0', name: 'Painea Campionilor 450g', unit: 'pcs' },
+            { id: '1', name: 'Milbona Branza Gouda Felii', unit: 'pcs' },
+            { id: '2', name: 'Kinder Ou Surpriza', unit: 'pcs' },
+          ],
+        },
+      },
+      {
+        accessKey: 'secret-key',
+        vertexAi: {
+          projectId: 'receipts-monitor-517018',
+          location: 'eu',
+          model: 'gemini-3.5-flash-lite',
+        },
+        retryPolicy: {
+          maxAttempts: 2,
+          baseDelayMs: 10,
+          jitterRatio: 0,
+          sleepImpl: async () => {},
+          nowImpl: () => 1_000,
+          randomImpl: () => 0.5,
+        },
+        fetchImpl: async (url, init) => {
+          if (url.startsWith('http://metadata.google.internal/')) {
+            const headers = (init?.headers ?? {}) as Record<string, string>;
+            metadataFlavorSeen = headers['Metadata-Flavor'] ?? '';
+            return jsonResponse({ access_token: 'gcp-meta-token-123', expires_in: 3600 });
+          }
+          if (url.includes(':generateContent')) {
+            vertexAttempts += 1;
+            vertexUrlSeen = url;
+            const headers = (init?.headers ?? {}) as Record<string, string>;
+            vertexAuthHeader = headers.Authorization ?? '';
+            capturedVertexBodies.push(
+              JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+            );
+            if (vertexAttempts === 1) {
+              return new Response('rate limited', { status: 429 });
+            }
+            return jsonResponse({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          items: [
+                            {
+                              id: '0',
+                              category: 'Bakery',
+                              stapleGroup: 'Paine',
+                              cleanName: 'Painea Campionilor',
+                            },
+                            {
+                              id: '1',
+                              category: 'InvalidHallucinatedCategory',
+                              stapleGroup: 'Cascaval / Branza Feliata',
+                              cleanName: 'Gouda Felii',
+                            },
+                            {
+                              id: '2',
+                              category: 'Snacks & Sweets',
+                              stapleGroup: null,
+                              cleanName: 'Kinder Ou Surpriza',
+                            },
+                          ],
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            });
+          }
+          return jsonResponse({}, 404);
+        },
+      },
+    );
+
+    expect(res.status).toBe(200);
+    expect(metadataFlavorSeen).toBe('Google');
+    expect(vertexAttempts).toBe(2);
+    expect(vertexUrlSeen).toBe(
+      'https://aiplatform.eu.rep.googleapis.com/v1/projects/receipts-monitor-517018/locations/eu/publishers/google/models/gemini-3.5-flash-lite:generateContent',
+    );
+    expect(vertexAuthHeader).toBe('Bearer gcp-meta-token-123');
+
+    const lastVertexBody = capturedVertexBodies[capturedVertexBodies.length - 1];
+    const genConfig = (lastVertexBody?.generationConfig ?? {}) as Record<string, unknown>;
+    expect(genConfig.responseMimeType).toBe('application/json');
+    expect(genConfig.responseSchema).toBeDefined();
+    expect((genConfig.thinkingConfig as Record<string, unknown>)?.thinkingLevel).toBe('MINIMAL');
+    // Gemini 3.x contract: must NOT send deprecated temperature / topP / topK
+    expect(genConfig.temperature).toBeUndefined();
+    expect(genConfig.topP).toBeUndefined();
+    expect(genConfig.topK).toBeUndefined();
+
+    const body = res.body as {
+      model: string;
+      location: string;
+      items: Array<{ id: string; category: string; stapleGroup: string | null; cleanName: string }>;
+    };
+    expect(body.model).toBe('gemini-3.5-flash-lite');
+    expect(body.location).toBe('eu');
+    expect(body.items).toEqual([
+      { id: '0', category: 'Bakery', stapleGroup: 'Paine', cleanName: 'Painea Campionilor' },
+      // Hallucinated category sanitized to 'Other'
+      {
+        id: '1',
+        category: 'Other',
+        stapleGroup: 'Cascaval / Branza Feliata',
+        cleanName: 'Gouda Felii',
+      },
+      {
+        id: '2',
+        category: 'Snacks & Sweets',
+        stapleGroup: null,
+        cleanName: 'Kinder Ou Surpriza',
+      },
+    ]);
+
+    // Unauthorized request without X-Proxy-Access-Key is rejected with 401 before Vertex AI
+    const unauth = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/classify',
+        headers: {},
+        body: { items: [{ id: '0', name: 'Paine' }] },
+      },
+      {
+        accessKey: 'secret-key',
+        fetchImpl: async () => {
+          throw new Error('Should not call upstream on 401');
+        },
+      },
+    );
+    expect(unauth.status).toBe(401);
+
+    // HTTP 403 returns actionable IAM setup instructions
+    const forbidden = await handleProxyRequest(
+      {
+        method: 'POST',
+        path: '/classify',
+        headers: {},
+        body: { items: [{ id: '0', name: 'Paine' }] },
+      },
+      {
+        vertexAi: {
+          projectId: 'receipts-monitor-517018',
+          getAccessToken: async () => 'tok',
+        },
+        fetchImpl: async () => new Response('Permission denied', { status: 403 }),
+      },
+    );
+    expect(forbidden.status).toBe(503);
+    expect((forbidden.body as { error: string }).error).toContain('roles/aiplatform.user');
+  });
 });

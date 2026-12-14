@@ -161,6 +161,132 @@ test.describe('CUJ-03: Product Detail, Stock Overrides & Alias Merging', () => {
     await page.getByTestId('tab-pantry').click();
     await expect(page.getByTestId('product-card-ean:20077702')).toBeVisible();
   });
+
+  test('classifies unseen SKUs via AI /classify with anonymized payloads, caches permanently across reload, and degrades cleanly when turned Off', async ({
+    page,
+  }) => {
+    const MOCK_PROXY = 'https://mock-ai-proxy.example.com';
+    let classifyCalls = 0;
+    const seenPayloads: Array<Array<Record<string, unknown>>> = [];
+
+    await page.route(`${MOCK_PROXY}/classify`, async (route) => {
+      classifyCalls += 1;
+      const body = route.request().postDataJSON() as { items: Array<Record<string, unknown>> };
+      seenPayloads.push(body.items);
+
+      const results = body.items.map((item) => ({
+        id: String(item.id),
+        category: 'Dairy',
+        stapleGroup: 'Branza Feliata',
+        cleanName: String(item.name),
+      }));
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          model: 'gemini-3.5-flash-lite',
+          location: 'eu',
+          schemaVersion: 1,
+          items: results,
+        }),
+      });
+    });
+
+    await page.goto('/');
+
+    const now = Date.now();
+    const day = 86_400_000;
+    const payload = JSON.stringify([
+      {
+        id: 'AI-1',
+        date: new Date(now - 10 * day).toISOString(),
+        storeCode: 'Lidl RO',
+        totalAmount: 14.99,
+        itemsLine: [
+          {
+            name: 'MILBONA DELICE 150G',
+            codeInput: '20099901',
+            quantity: 1,
+            isWeight: false,
+            currentUnitPrice: 14.99,
+            originalAmount: 14.99,
+          },
+        ],
+      },
+      {
+        id: 'AI-2',
+        date: new Date(now - 3 * day).toISOString(),
+        storeCode: 'Lidl RO',
+        totalAmount: 15.49,
+        itemsLine: [
+          {
+            name: 'CHEF SELECT TILSITER 150G',
+            codeInput: '20099902',
+            quantity: 1,
+            isWeight: false,
+            currentUnitPrice: 15.49,
+            originalAmount: 15.49,
+          },
+        ],
+      },
+    ]);
+
+    await page.getByTestId('tab-sync').click();
+    await page.getByTestId('advanced-sync-toggle').click();
+    await page.getByTestId('proxy-url-input').fill(MOCK_PROXY);
+    await page.getByTestId('import-json-textarea').fill(payload);
+    await page.getByTestId('import-json-btn').click();
+    await expect(page.getByTestId('import-feedback')).toContainText(/Imported 2 new receipt/i);
+
+    await expect(page.getByTestId('ai-catalog-status')).toContainText(
+      /0 \/ 2 unique items classified/i,
+    );
+    await page.getByTestId('run-ai-categorize-btn').click();
+
+    await expect(page.getByTestId('ai-classify-feedback')).toContainText(
+      /Classified 2 item\(s\) with gemini-3\.5-flash-lite/i,
+    );
+    await expect(page.getByTestId('ai-catalog-status')).toContainText(
+      /2 \/ 2 unique items classified/i,
+    );
+    await expect(page.getByTestId('run-ai-categorize-btn')).toBeDisabled();
+    expect(classifyCalls).toBe(1);
+
+    // Privacy invariant: ONLY { id, name, unit } sent — zero barcodes/productKeys/prices
+    expect(seenPayloads[0]).toHaveLength(2);
+    for (const item of seenPayloads[0]) {
+      expect(Object.keys(item).sort()).toEqual(['id', 'name', 'unit']);
+      expect(JSON.stringify(item)).not.toContain('20099901');
+      expect(JSON.stringify(item)).not.toContain('20099902');
+    }
+
+    // Pantry updates live in place: merged into "Branza Feliata" under Dairy
+    // (ean:20099902 is elected canonical rep because it was bought more recently on a 1-buy tie)
+    await page.getByTestId('tab-pantry').click();
+    await expect(page.getByTestId('product-card-ean:20099902')).toContainText(/Branza Feliata/i);
+    await expect(page.getByTestId('product-card-ean:20099902')).toContainText(/2 buys/i);
+    await expect(page.getByTestId('product-card-ean:20099901')).toHaveCount(0);
+
+    // Detail sheet debug panel shows llm_staple_group + gemini-3.5-flash-lite
+    await page.getByTestId('product-card-ean:20099902').click();
+    await page.getByTestId('product-debug-toggle').click();
+    await expect(page.getByTestId('product-debug-panel')).toContainText(/llm_staple_group/i);
+    await expect(page.getByTestId('product-debug-panel')).toContainText(/gemini-3\.5-flash-lite/i);
+    await page.getByTestId('close-product-detail-btn').click();
+
+    // Persists across reload with 0 additional LLM calls
+    await page.reload();
+    await expect(page.getByTestId('product-card-ean:20099902')).toContainText(/Branza Feliata/i);
+    expect(classifyCalls).toBe(1);
+
+    // Toggling AI Categorization Off falls back cleanly to local deterministic rules in place
+    await page.getByTestId('tab-sync').click();
+    await page.getByTestId('settings-ai-categorization-select').selectOption('off');
+    await page.getByTestId('tab-pantry').click();
+    await expect(page.getByTestId('product-card-ean:20099901')).toBeVisible();
+    await expect(page.getByTestId('product-card-ean:20099902')).toBeVisible();
+  });
 });
 
 

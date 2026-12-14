@@ -17,6 +17,10 @@ import {
   type HysteresisConfig,
   type RetryPolicyConfig,
 } from './retryPolicy.js';
+import {
+  classifyProductsWithVertexAi,
+  validateClassifyInputs,
+} from './vertexClassifier.js';
 
 export interface ProxyHttpRequest {
   method: string;
@@ -40,6 +44,12 @@ export interface HandlerConfig {
   accessKey?: string;
   timeoutMs?: number;
   fetchImpl?: ProxyFetchFn;
+  vertexAi?: {
+    projectId?: string;
+    location?: string;
+    model?: string;
+    getAccessToken?: () => Promise<string>;
+  };
   retryPolicy?: Partial<Omit<RetryPolicyConfig, 'hysteresis'>> & {
     hysteresis?: Partial<HysteresisConfig>;
   };
@@ -147,6 +157,7 @@ export async function handleProxyRequest(
         modes: ['lidl_plus', 'mla_cookie'],
         authRequired: expectedKey.length > 0,
         supportsHeadlessLogin: true,
+        supportsAiClassify: true,
       },
     };
   }
@@ -155,7 +166,10 @@ export async function handleProxyRequest(
     return {
       status: 405,
       headers: { ...cors, 'Content-Type': 'application/json' },
-      body: { error: 'Method not allowed. Use POST /sync, /auth/login, /auth/mfa, or /oauth/exchange.' },
+      body: {
+        error:
+          'Method not allowed. Use POST /sync, /classify, /auth/login, /auth/mfa, or /oauth/exchange.',
+      },
     };
   }
 
@@ -174,6 +188,48 @@ export async function handleProxyRequest(
     string,
     unknown
   >;
+
+  // Endpoint 0: Stateless Vertex AI Gemini product categorization & staple grouping (product names only)
+  if (normalizedPath.endsWith('/classify')) {
+    const validated = validateClassifyInputs(body.items);
+    if (!validated.ok) {
+      return {
+        status: 400,
+        headers: { ...cors, 'Content-Type': 'application/json' },
+        body: { error: validated.error },
+      };
+    }
+
+    const aiTimeoutMs = Math.max(timeoutMs, 35_000);
+    const outcome = await classifyProductsWithVertexAi(validated.items, {
+      projectId: config.vertexAi?.projectId,
+      location: config.vertexAi?.location,
+      model: config.vertexAi?.model,
+      getAccessToken: config.vertexAi?.getAccessToken,
+      timeoutMs: aiTimeoutMs,
+      retryPolicy,
+      fetchImpl,
+    });
+
+    if (!outcome.ok) {
+      return {
+        status: outcome.status,
+        headers: { ...cors, 'Content-Type': 'application/json' },
+        body: { error: outcome.error },
+      };
+    }
+
+    return {
+      status: 200,
+      headers: { ...cors, 'Content-Type': 'application/json' },
+      body: {
+        model: outcome.model,
+        location: outcome.location,
+        schemaVersion: outcome.schemaVersion,
+        items: outcome.results,
+      },
+    };
+  }
 
   // Endpoint 0A: Headless Lidl Plus Email/Phone + Password Login (stateless, fail-closed on CAPTCHA)
   if (normalizedPath.endsWith('/auth/login')) {
@@ -703,6 +759,7 @@ async function handleLidlPlusSync(
       refreshToken: parsedToken.data.refresh_token ?? opts.refreshToken,
       diagnostics,
       failedDetailCount: failedDetails.length,
+      supportsAiClassify: true,
     },
   };
 }

@@ -432,6 +432,9 @@ export function ProductDetailSheet({
                   Grouping: {product.debug.clusterMethod}
                   {product.debug.clusterFamilyLabel ? ` (${product.debug.clusterFamilyLabel})` : ''}
                 </div>
+                {product.debug.llmModel && (
+                  <div>AI Classifier: {product.debug.llmModel}</div>
+                )}
                 <div>
                   Urgency: {product.debug.baseUrgency} → {product.urgency}
                   {product.inactiveReason ? ` (${product.inactiveReason})` : ''}

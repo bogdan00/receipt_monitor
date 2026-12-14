@@ -18,6 +18,7 @@ const KEY_HORIZON = 'receipt_monitor.horizon_days';
 const KEY_INACTIVE_CUTOFF = 'receipt_monitor.inactive_cutoff_days';
 const KEY_MAX_CADENCE = 'receipt_monitor.max_cadence_days';
 const KEY_SMART_CLUSTERING = 'receipt_monitor.smart_clustering';
+const KEY_AI_CATEGORIZATION = 'receipt_monitor.ai_categorization';
 const KEY_PROXY_URL = 'receipt_monitor.proxy_url';
 const KEY_PROXY_ACCESS_KEY = 'receipt_monitor.proxy_key_obf';
 const KEY_LIDL_SESSION = 'receipt_monitor.lidl_session_obf';
@@ -136,6 +137,16 @@ export function loadSmartClusteringEnabled(): boolean {
 
 export function saveSmartClusteringEnabled(enabled: boolean): boolean {
   safeStorageSet(KEY_SMART_CLUSTERING, enabled ? 'true' : 'false');
+  return enabled;
+}
+
+export function loadAiCategorizationEnabled(): boolean {
+  const raw = safeStorageGet(KEY_AI_CATEGORIZATION);
+  return raw !== 'false';
+}
+
+export function saveAiCategorizationEnabled(enabled: boolean): boolean {
+  safeStorageSet(KEY_AI_CATEGORIZATION, enabled ? 'true' : 'false');
   return enabled;
 }
 

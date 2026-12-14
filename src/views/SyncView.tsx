@@ -5,6 +5,7 @@ import {
   generateLidlPlusPkceSession,
   loginLidlWithProxy,
   submitLidlMfaWithProxy,
+  type ClassifyCatalogProgress,
 } from '../api/lidlProxyClient';
 import { classifySyncStatus } from '../utils/statusClassifier';
 import { buildPairingUrl } from '../utils/pairingLink';
@@ -47,6 +48,12 @@ function getUpdateBannerClass(status: AppUpdateStatus): string {
   return 'banner banner-danger';
 }
 
+function getAiBannerClass(tone: 'success' | 'danger' | 'info'): string {
+  if (tone === 'success') return 'banner banner-success';
+  if (tone === 'danger') return 'banner banner-danger';
+  return 'banner banner-info';
+}
+
 export interface SyncViewProps {
   syncCheckpoint: SyncCheckpoint;
   isSyncBusy: boolean;
@@ -59,6 +66,11 @@ export interface SyncViewProps {
   inactiveCutoffDays: number;
   maxCadenceDays: number;
   smartClusteringEnabled: boolean;
+  aiCategorizationEnabled: boolean;
+  aiCatalogStats: { totalUnique: number; classifiedCount: number; pendingCount: number };
+  aiClassifyBusy: boolean;
+  aiClassifyProgress: ClassifyCatalogProgress | null;
+  aiClassifyFeedback: { tone: 'success' | 'danger' | 'info'; text: string } | null;
   proxyUrl: string;
   proxyAccessKey: string;
   hasBundledAccessKey: boolean;
@@ -72,6 +84,8 @@ export interface SyncViewProps {
   onInactiveCutoffChange: (days: number) => void;
   onMaxCadenceChange: (days: number) => void;
   onSmartClusteringChange: (enabled: boolean) => void;
+  onAiCategorizationChange: (enabled: boolean) => void;
+  onRunAiCategorization: (forceAll: boolean) => void;
   onExportBackup: () => Promise<string>;
   onExportDebugReport: () => Promise<string>;
   onProxyUrlChange: (url: string) => void;
@@ -115,6 +129,11 @@ export function SyncView({
   inactiveCutoffDays,
   maxCadenceDays,
   smartClusteringEnabled,
+  aiCategorizationEnabled,
+  aiCatalogStats,
+  aiClassifyBusy,
+  aiClassifyProgress,
+  aiClassifyFeedback,
   proxyUrl,
   proxyAccessKey,
   hasBundledAccessKey,
@@ -128,6 +147,8 @@ export function SyncView({
   onInactiveCutoffChange,
   onMaxCadenceChange,
   onSmartClusteringChange,
+  onAiCategorizationChange,
+  onRunAiCategorization,
   onExportBackup,
   onExportDebugReport,
   onProxyUrlChange,
@@ -888,6 +909,90 @@ export function SyncView({
             <option value="on">On — Auto-group similar varieties &amp; pack sizes (Default)</option>
             <option value="off">Off — Keep every Lidl barcode separate</option>
           </select>
+        </div>
+
+        <div className="field-group">
+          <label className="field-label" htmlFor="settings-ai-categorization-select">
+            AI Categorization &amp; Grouping (Vertex AI Gemini)
+          </label>
+          <select
+            id="settings-ai-categorization-select"
+            value={aiCategorizationEnabled ? 'on' : 'off'}
+            onChange={(e) => onAiCategorizationChange(e.target.value === 'on')}
+            data-testid="settings-ai-categorization-select"
+          >
+            <option value="on">On — Classify unseen item names with Gemini &amp; cache locally</option>
+            <option value="off">Off — Local offline rules only</option>
+          </select>
+          <p className="muted-text" data-testid="ai-catalog-status">
+            {aiCatalogStats.totalUnique === 0
+              ? 'Only anonymized product names are sent (no prices, dates, or stores) and cached permanently per item.'
+              : `AI catalog cache: ${aiCatalogStats.classifiedCount} / ${aiCatalogStats.totalUnique} unique items classified. Only anonymized product names are sent.`}
+          </p>
+          {aiCategorizationEnabled && aiCatalogStats.totalUnique > 0 && (
+            <div className="card-stack">
+              {aiClassifyBusy && aiClassifyProgress && (
+                <div className="sync-progress-box" data-testid="ai-classify-progress">
+                  <div className="row-between">
+                    <span className="sync-progress-label">
+                      Classifying {aiClassifyProgress.completed} / {aiClassifyProgress.total} items
+                      with Gemini…
+                    </span>
+                    <span className="sync-progress-pct">
+                      {aiClassifyProgress.total > 0
+                        ? Math.round((aiClassifyProgress.completed / aiClassifyProgress.total) * 100)
+                        : 0}
+                      %
+                    </span>
+                  </div>
+                  <div className="sync-progress-track">
+                    <div
+                      className="sync-progress-fill"
+                      style={{
+                        width: `${
+                          aiClassifyProgress.total > 0
+                            ? Math.round(
+                                (aiClassifyProgress.completed / aiClassifyProgress.total) * 100,
+                              )
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="two-col-grid">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={aiClassifyBusy || aiCatalogStats.pendingCount === 0}
+                  onClick={() => onRunAiCategorization(false)}
+                  data-testid="run-ai-categorize-btn"
+                >
+                  {aiCatalogStats.pendingCount > 0
+                    ? `Categorize (${aiCatalogStats.pendingCount} new)`
+                    : 'All Classified ✓'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-subtle"
+                  disabled={aiClassifyBusy}
+                  onClick={() => onRunAiCategorization(true)}
+                  data-testid="reclassify-all-ai-btn"
+                >
+                  Re-classify All
+                </button>
+              </div>
+            </div>
+          )}
+          {aiClassifyFeedback && (
+            <div
+              className={getAiBannerClass(aiClassifyFeedback.tone)}
+              data-testid="ai-classify-feedback"
+            >
+              {aiClassifyFeedback.text}
+            </div>
+          )}
         </div>
 
         <div className="field-group">

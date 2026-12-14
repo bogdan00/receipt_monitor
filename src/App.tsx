@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppThemeId,
   LidlSyncMode,
+  LlmProductClassification,
   ProductAlias,
   ProductForecast,
   Receipt,
@@ -10,6 +11,7 @@ import type {
 } from './types/models';
 import {
   clearAllData,
+  clearLlmClassifications,
   createDefaultSyncCheckpoint,
   deleteProductAlias,
   deleteReceiptById,
@@ -22,10 +24,12 @@ import {
   saveReceipt,
   saveSyncCheckpoint,
   saveTrackedProduct,
+  upsertLlmClassifications,
   upsertReceipts,
 } from './storage/db';
 import {
   clearSavedRefreshToken,
+  loadAiCategorizationEnabled,
   loadCountryCode,
   loadInactiveCutoffDays,
   loadMaxCadenceDays,
@@ -37,6 +41,7 @@ import {
   loadSmartClusteringEnabled,
   loadSyncMode,
   loadThemePreference,
+  saveAiCategorizationEnabled,
   saveCountryCode,
   saveInactiveCutoffDays,
   saveMaxCadenceDays,
@@ -49,7 +54,10 @@ import {
   saveSyncMode,
   saveThemePreference,
 } from './storage/prefs';
-import { computePantryForecasts } from './domain/forecast';
+import {
+  collectUnclassifiedCatalogItems,
+  computePantryForecasts,
+} from './domain/forecast';
 import {
   createDefaultTrackedProduct,
   patchReceiptNotes,
@@ -61,9 +69,11 @@ import {
 } from './domain/receiptParser';
 import { generateSampleReceipts } from './domain/sampleData';
 import {
+  classifyProductsViaProxy,
   fetchProxySyncBatch,
   hasBundledProxyAccessKey,
   resolveProxyBaseUrl,
+  type ClassifyCatalogProgress,
 } from './api/lidlProxyClient';
 import { useSyncCoordinator } from './sync/useSyncCoordinator';
 import {
@@ -103,6 +113,9 @@ export function App() {
   const [smartClusteringEnabled, setSmartClusteringEnabled] = useState<boolean>(() =>
     loadSmartClusteringEnabled(),
   );
+  const [aiCategorizationEnabled, setAiCategorizationEnabled] = useState<boolean>(() =>
+    loadAiCategorizationEnabled(),
+  );
   const [proxyUrl, setProxyUrl] = useState<string>(() => resolveProxyBaseUrl(loadSavedProxyUrl()));
   const [proxyAccessKey, setProxyAccessKey] = useState<string>(() => loadSavedProxyAccessKey());
   const [syncMode, setSyncMode] = useState<LidlSyncMode>(() => loadSyncMode());
@@ -116,20 +129,32 @@ export function App() {
   const [syncDiagnostics, setSyncDiagnostics] = useState<string[]>([]);
   const [syncProgress, setSyncProgress] = useState<SyncProgressState | null>(null);
   const [pairingNotice, setPairingNotice] = useState<string | null>(null);
+  const [aiClassifyBusy, setAiClassifyBusy] = useState(false);
+  const [aiClassifyProgress, setAiClassifyProgress] = useState<ClassifyCatalogProgress | null>(
+    null,
+  );
+  const [aiClassifyFeedback, setAiClassifyFeedback] = useState<{
+    tone: 'success' | 'danger' | 'info';
+    text: string;
+  } | null>(null);
 
   // Synchronous refs eliminate stale-closure races when auto-syncing immediately after sign-in or pairing
   const refreshTokenRef = useRef(refreshToken);
   const rememberSessionRef = useRef(rememberSession);
   const countryRef = useRef(country);
   const syncModeRef = useRef(syncMode);
+  const aiCategorizationEnabledRef = useRef(aiCategorizationEnabled);
+  const aiClassifyInFlightRef = useRef(false);
   refreshTokenRef.current = refreshToken;
   rememberSessionRef.current = rememberSession;
   countryRef.current = country;
   syncModeRef.current = syncMode;
+  aiCategorizationEnabledRef.current = aiCategorizationEnabled;
 
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [products, setProducts] = useState<TrackedProduct[]>([]);
   const [aliases, setAliases] = useState<ProductAlias[]>([]);
+  const [llmCatalog, setLlmCatalog] = useState<LlmProductClassification[]>([]);
   const [syncCheckpoint, setSyncCheckpoint] = useState<SyncCheckpoint>(() =>
     createDefaultSyncCheckpoint(),
   );
@@ -145,6 +170,7 @@ export function App() {
     setReceipts(snapshot.receipts);
     setProducts(snapshot.products);
     setAliases(snapshot.aliases);
+    setLlmCatalog(snapshot.llmCatalog);
     setSyncCheckpoint(snapshot.syncCheckpoint);
   }, []);
 
@@ -231,6 +257,93 @@ export function App() {
     }
   }, []);
 
+  const runAiCategorization = useCallback(
+    async (opts: { forceAll?: boolean; silentIfUnavailable?: boolean } = {}) => {
+      if (aiClassifyInFlightRef.current) return;
+      const baseUrl = resolveProxyBaseUrl(proxyUrl);
+      if (!baseUrl) {
+        if (!opts.silentIfUnavailable) {
+          setAiClassifyFeedback({
+            tone: 'danger',
+            text: 'Configure a Sync Service URL under Advanced Settings before running AI categorization.',
+          });
+        }
+        return;
+      }
+
+      aiClassifyInFlightRef.current = true;
+      setAiClassifyBusy(true);
+      setAiClassifyProgress(null);
+      if (!opts.silentIfUnavailable) {
+        setAiClassifyFeedback(null);
+      }
+
+      try {
+        if (opts.forceAll) {
+          await clearLlmClassifications();
+          await reloadFromDb();
+        }
+
+        const fresh = await loadAllData();
+        const catalogPlan = collectUnclassifiedCatalogItems(
+          fresh.receipts,
+          fresh.aliases,
+          fresh.llmCatalog,
+          false,
+        );
+
+        if (catalogPlan.pending.length === 0) {
+          if (!opts.silentIfUnavailable) {
+            setAiClassifyFeedback({
+              tone: 'info',
+              text: `All ${catalogPlan.totalUnique} unique items are already classified and cached locally.`,
+            });
+          }
+          return;
+        }
+
+        setAiClassifyProgress({
+          completed: 0,
+          total: catalogPlan.pending.length,
+          batchIndex: 0,
+          totalBatches: Math.ceil(catalogPlan.pending.length / 50),
+        });
+
+        const result = await classifyProductsViaProxy({
+          proxyUrl: baseUrl,
+          proxyAccessKey,
+          items: catalogPlan.pending,
+          onBatchComplete: async (batchEntries, progress) => {
+            if (batchEntries.length > 0) {
+              await upsertLlmClassifications(batchEntries);
+              await reloadFromDb();
+            }
+            setAiClassifyProgress(progress);
+          },
+        });
+
+        setAiClassifyFeedback({
+          tone: 'success',
+          text: `Classified ${result.classified.length} item(s) with ${result.model} and cached locally.`,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!opts.silentIfUnavailable) {
+          setAiClassifyFeedback({
+            tone: 'danger',
+            text: `${msg} Local offline categorization remains active.`,
+          });
+        }
+      } finally {
+        aiClassifyInFlightRef.current = false;
+        setAiClassifyBusy(false);
+        setAiClassifyProgress(null);
+        await reloadFromDb();
+      }
+    },
+    [proxyAccessKey, proxyUrl, reloadFromDb],
+  );
+
   // Multi-batch incremental sync executor with fresh DB checkpoint reads & phase-split safety
   const executeSync = useCallback(
     async ({ signal }: { signal: AbortSignal }) => {
@@ -250,6 +363,7 @@ export function App() {
 
       let totalAdded = 0;
       let totalNativeOnly = 0;
+      let proxySupportsAi = false;
       const allDiagnostics: string[] = [];
       let currentPage = 1;
       let currentRefresh = refreshTokenRef.current;
@@ -283,6 +397,10 @@ export function App() {
             },
             Date.now(),
           );
+
+          if (batch.supportsAiClassify) {
+            proxySupportsAi = true;
+          }
 
           if (batch.rotatedRefreshToken) {
             currentRefresh = batch.rotatedRefreshToken;
@@ -340,6 +458,10 @@ export function App() {
           lastError: undefined,
           updatedAt: Date.now(),
         });
+
+        if (proxySupportsAi && aiCategorizationEnabledRef.current) {
+          void runAiCategorization({ forceAll: false, silentIfUnavailable: true });
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         await saveSyncCheckpoint({
@@ -355,13 +477,22 @@ export function App() {
         setSyncProgress(null);
       }
     },
-    [mlaCookie, proxyAccessKey, proxyUrl, reloadFromDb, syncCheckpoint],
+    [mlaCookie, proxyAccessKey, proxyUrl, reloadFromDb, runAiCategorization, syncCheckpoint],
   );
 
   const coordinator = useSyncCoordinator({
     executeSync,
     onDataChanged: reloadFromDb,
   });
+
+  const aiCatalogStats = useMemo(() => {
+    const plan = collectUnclassifiedCatalogItems(receipts, aliases, llmCatalog, false);
+    return {
+      totalUnique: plan.totalUnique,
+      classifiedCount: plan.classifiedCount,
+      pendingCount: plan.pending.length,
+    };
+  }, [receipts, aliases, llmCatalog]);
 
   const forecasts = useMemo(
     () =>
@@ -370,6 +501,8 @@ export function App() {
         inactiveCutoffDays,
         maxCadenceDays,
         enableSmartClustering: smartClusteringEnabled,
+        llmCatalog,
+        enableLlmClassification: aiCategorizationEnabled,
       }),
     [
       receipts,
@@ -379,6 +512,8 @@ export function App() {
       inactiveCutoffDays,
       maxCadenceDays,
       smartClusteringEnabled,
+      llmCatalog,
+      aiCategorizationEnabled,
     ],
   );
 
@@ -416,6 +551,12 @@ export function App() {
   const handleSmartClusteringChange = (enabled: boolean) => {
     const saved = saveSmartClusteringEnabled(enabled);
     setSmartClusteringEnabled(saved);
+  };
+
+  const handleAiCategorizationChange = (enabled: boolean) => {
+    const saved = saveAiCategorizationEnabled(enabled);
+    aiCategorizationEnabledRef.current = saved;
+    setAiCategorizationEnabled(saved);
   };
 
   const handleProxyUrlChange = (url: string) => {
@@ -654,6 +795,7 @@ export function App() {
         inactiveCutoffDays,
         maxCadenceDays,
         smartClusteringEnabled,
+        aiCategorizationEnabled,
         country,
       },
     });
@@ -663,6 +805,7 @@ export function App() {
   const handleClearAllData = async () => {
     await clearAllData();
     setSyncDiagnostics([]);
+    setAiClassifyFeedback(null);
     setProxyAccessKey('');
     saveProxyAccessKey('');
     refreshTokenRef.current = '';
@@ -799,6 +942,11 @@ export function App() {
                 inactiveCutoffDays={inactiveCutoffDays}
                 maxCadenceDays={maxCadenceDays}
                 smartClusteringEnabled={smartClusteringEnabled}
+                aiCategorizationEnabled={aiCategorizationEnabled}
+                aiCatalogStats={aiCatalogStats}
+                aiClassifyBusy={aiClassifyBusy}
+                aiClassifyProgress={aiClassifyProgress}
+                aiClassifyFeedback={aiClassifyFeedback}
                 proxyUrl={proxyUrl}
                 proxyAccessKey={proxyAccessKey}
                 hasBundledAccessKey={hasBundledProxyAccessKey()}
@@ -812,6 +960,10 @@ export function App() {
                 onInactiveCutoffChange={handleInactiveCutoffChange}
                 onMaxCadenceChange={handleMaxCadenceChange}
                 onSmartClusteringChange={handleSmartClusteringChange}
+                onAiCategorizationChange={handleAiCategorizationChange}
+                onRunAiCategorization={(forceAll) =>
+                  void runAiCategorization({ forceAll, silentIfUnavailable: false })
+                }
                 onExportBackup={handleExportBackup}
                 onExportDebugReport={handleExportDebugReport}
                 onProxyUrlChange={handleProxyUrlChange}

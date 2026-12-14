@@ -7,7 +7,12 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { ProductAlias, Receipt, TrackedProduct } from '../types/models';
+import type {
+  LlmProductClassification,
+  ProductAlias,
+  Receipt,
+  TrackedProduct,
+} from '../types/models';
 import {
   computeReceiptContentHash,
   mergeReceiptPreservingMetadata,
@@ -91,6 +96,22 @@ function makeFullSentinelAlias(overrides: Partial<ProductAlias> = {}): Required<
   return { ...base, ...overrides };
 }
 
+function makeFullSentinelLlmClassification(
+  overrides: Partial<LlmProductClassification> = {},
+): Required<LlmProductClassification> {
+  const base: Required<LlmProductClassification> = {
+    productKey: 'ean:20010011',
+    sourceName: 'PILOS LAPTE 3.5% 1L',
+    category: 'Dairy',
+    stapleGroup: 'Lapte',
+    cleanName: 'Pilos Lapte 3.5% 1L',
+    model: 'gemini-3.5-flash-lite',
+    schemaVersion: 1,
+    classifiedAt: 2000,
+  };
+  return { ...base, ...overrides };
+}
+
 describe('Cross-feature model field preservation & cache-key invariance', () => {
   it('preserves every non-edited Receipt field across notes edits and re-sync merges', () => {
     const original = makeFullSentinelReceipt();
@@ -138,5 +159,15 @@ describe('Cross-feature model field preservation & cache-key invariance', () => 
         original[key],
       );
     }
+  });
+
+  it('enforces Required<LlmProductClassification> sentinel completeness across spreads', () => {
+    const original = makeFullSentinelLlmClassification();
+    const updated: LlmProductClassification = { ...original, classifiedAt: 9000 };
+    for (const key of Object.keys(original) as Array<keyof LlmProductClassification>) {
+      if (key === 'classifiedAt') continue;
+      expect(updated[key]).toEqual(original[key]);
+    }
+    expect(updated.classifiedAt).toBe(9000);
   });
 });

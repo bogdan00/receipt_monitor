@@ -8,6 +8,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
   BackupPayload,
+  LlmProductClassification,
   ProductAlias,
   Receipt,
   SyncCheckpoint,
@@ -17,7 +18,7 @@ import { mergeReceiptPreservingMetadata } from '../domain/entityMutations';
 import { isTransientSyncStatus } from '../utils/statusClassifier';
 
 const DB_NAME = 'receipt_monitor_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 export const PRIMARY_SYNC_CHECKPOINT_ID = 'primary';
 
 interface ReceiptMonitorSchema extends DBSchema {
@@ -41,6 +42,10 @@ interface ReceiptMonitorSchema extends DBSchema {
     key: string;
     value: SyncCheckpoint;
   };
+  llmCatalog: {
+    key: string;
+    value: LlmProductClassification;
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<ReceiptMonitorSchema>> | null = null;
@@ -62,6 +67,9 @@ export function getDb(): Promise<IDBPDatabase<ReceiptMonitorSchema>> {
         }
         if (!db.objectStoreNames.contains('syncMeta')) {
           db.createObjectStore('syncMeta', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('llmCatalog')) {
+          db.createObjectStore('llmCatalog', { keyPath: 'productKey' });
         }
       },
     });
@@ -125,16 +133,21 @@ export interface PersistedSnapshot {
   receipts: Receipt[];
   products: TrackedProduct[];
   aliases: ProductAlias[];
+  llmCatalog: LlmProductClassification[];
   syncCheckpoint: SyncCheckpoint;
 }
 
 export async function loadAllData(): Promise<PersistedSnapshot> {
   const db = await getDb();
-  const tx = db.transaction(['receipts', 'products', 'aliases', 'syncMeta'], 'readonly');
-  const [receipts, products, aliases, syncMeta] = await Promise.all([
+  const tx = db.transaction(
+    ['receipts', 'products', 'aliases', 'llmCatalog', 'syncMeta'],
+    'readonly',
+  );
+  const [receipts, products, aliases, llmCatalog, syncMeta] = await Promise.all([
     tx.objectStore('receipts').getAll(),
     tx.objectStore('products').getAll(),
     tx.objectStore('aliases').getAll(),
+    tx.objectStore('llmCatalog').getAll(),
     tx.objectStore('syncMeta').get(PRIMARY_SYNC_CHECKPOINT_ID),
   ]);
   await tx.done;
@@ -144,6 +157,7 @@ export async function loadAllData(): Promise<PersistedSnapshot> {
     receipts,
     products,
     aliases,
+    llmCatalog,
     syncCheckpoint: syncMeta ?? createDefaultSyncCheckpoint(),
   };
 }
@@ -229,13 +243,64 @@ export async function saveSyncCheckpoint(checkpoint: SyncCheckpoint): Promise<vo
   await db.put('syncMeta', checkpoint);
 }
 
+/**
+ * Write-idempotent AI catalog cache upsert:
+ * Skips unchanged entries so re-running classification or restoring backups
+ * never issues redundant IndexedDB writes.
+ */
+export async function upsertLlmClassifications(
+  incoming: readonly LlmProductClassification[],
+): Promise<{ writtenCount: number; skippedCount: number }> {
+  if (incoming.length === 0) {
+    return { writtenCount: 0, skippedCount: 0 };
+  }
+  const db = await getDb();
+  const tx = db.transaction('llmCatalog', 'readwrite');
+  const store = tx.objectStore('llmCatalog');
+
+  let writtenCount = 0;
+  let skippedCount = 0;
+
+  for (const entry of incoming) {
+    const existing = await store.get(entry.productKey);
+    const unchanged =
+      existing !== undefined &&
+      existing.sourceName === entry.sourceName &&
+      existing.category === entry.category &&
+      existing.stapleGroup === entry.stapleGroup &&
+      existing.cleanName === entry.cleanName &&
+      existing.model === entry.model &&
+      existing.schemaVersion === entry.schemaVersion;
+
+    if (unchanged) {
+      skippedCount += 1;
+      continue;
+    }
+
+    await store.put({ ...existing, ...entry });
+    writtenCount += 1;
+  }
+
+  await tx.done;
+  return { writtenCount, skippedCount };
+}
+
+export async function clearLlmClassifications(): Promise<void> {
+  const db = await getDb();
+  await db.clear('llmCatalog');
+}
+
 export async function clearAllData(): Promise<void> {
   const db = await getDb();
-  const tx = db.transaction(['receipts', 'products', 'aliases', 'syncMeta'], 'readwrite');
+  const tx = db.transaction(
+    ['receipts', 'products', 'aliases', 'llmCatalog', 'syncMeta'],
+    'readwrite',
+  );
   await Promise.all([
     tx.objectStore('receipts').clear(),
     tx.objectStore('products').clear(),
     tx.objectStore('aliases').clear(),
+    tx.objectStore('llmCatalog').clear(),
     tx.objectStore('syncMeta').clear(),
   ]);
   await tx.done;
@@ -246,6 +311,7 @@ export async function importBackupBundle(
   products: readonly TrackedProduct[],
   aliases: readonly ProductAlias[],
   now: number = Date.now(),
+  llmCatalog: readonly LlmProductClassification[] = [],
 ): Promise<UpsertReceiptsResult> {
   const receiptResult = await upsertReceipts(receipts, now);
   const db = await getDb();
@@ -258,6 +324,9 @@ export async function importBackupBundle(
       await tx.objectStore('aliases').put(a);
     }
     await tx.done;
+  }
+  if (llmCatalog.length > 0) {
+    await upsertLlmClassifications(llmCatalog);
   }
   return receiptResult;
 }
@@ -273,5 +342,6 @@ export async function exportBackupPayload(
     receipts: snapshot.receipts,
     products: snapshot.products,
     aliases: snapshot.aliases,
+    llmCatalog: snapshot.llmCatalog,
   };
 }

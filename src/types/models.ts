@@ -178,15 +178,40 @@ export interface ClusteredVariant {
   purchaseCount: number;
 }
 
+export interface LlmProductClassification {
+  /** Canonical productKey */
+  productKey: string;
+  /** Raw product name normalized at classification time */
+  sourceName: string;
+  /** Standardized grocery category from Vertex AI allowlist */
+  category: string;
+  /** Canonical Romanian household staple family title, or null for distinct/standalone items */
+  stapleGroup: string | null;
+  /** Clean human-readable product title */
+  cleanName?: string;
+  /** Vertex AI model ID that generated this classification */
+  model: string;
+  /** Prompt/schema version for future cache refreshes */
+  schemaVersion: number;
+  /** Epoch ms when classified */
+  classifiedAt: number;
+}
+
 export type InactiveReason = 'overdue_cap' | 'infrequent_cadence' | 'stale_one_off';
 
-export type ClusterMethod = 'staple_family' | 'token_similarity' | 'manual_alias' | 'standalone';
+export type ClusterMethod =
+  | 'llm_staple_group'
+  | 'staple_family'
+  | 'token_similarity'
+  | 'manual_alias'
+  | 'standalone';
 
 export interface ForecastDebugInfo {
   baseUrgency: DepletionUrgency;
   inactiveReason: InactiveReason | null;
   clusterMethod: ClusterMethod;
   clusterFamilyLabel: string | null;
+  llmModel: string | null;
   sameDayEventCount: number;
   rawIntervalsDays: number[];
   usedIntervalsDays: number[];
@@ -245,4 +270,5 @@ export interface BackupPayload {
   receipts: Receipt[];
   products: TrackedProduct[];
   aliases: ProductAlias[];
+  llmCatalog?: LlmProductClassification[];
 }

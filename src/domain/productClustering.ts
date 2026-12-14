@@ -27,6 +27,10 @@ export interface ClusterCandidate {
   unit: BaseUnit;
   purchaseCount: number;
   latestTimestamp: number;
+  /** True when a cached LLM classification exists for this SKU */
+  llmClassified?: boolean;
+  /** Canonical staple group assigned by LLM (null = explicitly standalone/non-staple) */
+  llmStapleGroup?: string | null;
 }
 
 export interface ProductClusterPlan {
@@ -893,31 +897,74 @@ export function buildProductClusterPlan(
     uf.add(cand.productKey);
   }
 
-  // Stage 1: Group fresh produce & egg staple families by family ID
-  const familyBuckets = new Map<string, { label: string; members: ClusterCandidate[] }>();
+  // Stage 0 (Cached LLM Staple Groups) + Stage 1 (Deterministic Staple Family fallback)
+  // Keyed by (category + normalized staple label) so newly synced unclassified SKUs join
+  // an existing LLM staple group cleanly until classified, while explicit LLM `stapleGroup: null`
+  // prevents Stage 1 from overriding Gemini's decision.
+  const familyBuckets = new Map<
+    string,
+    { label: string; method: 'llm_staple_group' | 'staple_family'; members: ClusterCandidate[] }
+  >();
   const stage2Candidates: ClusterCandidate[] = [];
 
   for (const cand of eligible) {
+    const llmGroup =
+      cand.llmClassified && typeof cand.llmStapleGroup === 'string'
+        ? cand.llmStapleGroup.replace(/\s+/g, ' ').trim()
+        : '';
+
+    if (llmGroup) {
+      const normGroup = normalizeTextKey(llmGroup);
+      const bucketId = `${cand.category}::${normGroup}`;
+      const existing = familyBuckets.get(bucketId);
+      if (existing) {
+        existing.members.push(cand);
+        existing.method = 'llm_staple_group';
+      } else {
+        familyBuckets.set(bucketId, {
+          label: llmGroup,
+          method: 'llm_staple_group',
+          members: [cand],
+        });
+      }
+      continue;
+    }
+
+    if (cand.llmClassified) {
+      // Explicitly marked standalone (stapleGroup: null) by LLM — skip Stage 1,
+      // allow Stage 2 exact barcode-rotation dedup only.
+      stage2Candidates.push(cand);
+      continue;
+    }
+
     const family = matchStapleFamily(cand.displayName, cand.category);
     if (family) {
-      const existing = familyBuckets.get(family.id);
+      const bucketId = `${cand.category}::${normalizeTextKey(family.label)}`;
+      const existing = familyBuckets.get(bucketId);
       if (existing) {
         existing.members.push(cand);
       } else {
-        familyBuckets.set(family.id, { label: family.label, members: [cand] });
+        familyBuckets.set(bucketId, {
+          label: family.label,
+          method: 'staple_family',
+          members: [cand],
+        });
       }
     } else {
       stage2Candidates.push(cand);
     }
   }
 
-  const familyLabelByKey = new Map<string, string>();
+  const familyMetaByKey = new Map<
+    string,
+    { label: string; method: 'llm_staple_group' | 'staple_family' }
+  >();
   for (const group of familyBuckets.values()) {
     if (group.members.length < 2) continue;
     const anchor = group.members[0].productKey;
     for (const member of group.members) {
       uf.union(anchor, member.productKey);
-      familyLabelByKey.set(member.productKey, group.label);
+      familyMetaByKey.set(member.productKey, { label: group.label, method: group.method });
     }
   }
 
@@ -961,10 +1008,10 @@ export function buildProductClusterPlan(
     if (members.length < 2) continue;
     const sorted = [...members].sort(compareRepresentative);
     const rep = sorted[0];
-    const familyLabel = familyLabelByKey.get(rep.productKey);
-    if (familyLabel) {
-      clusterDisplayName.set(rep.productKey, familyLabel);
-      clusterMethodByRep.set(rep.productKey, 'staple_family');
+    const familyMeta = familyMetaByKey.get(rep.productKey);
+    if (familyMeta) {
+      clusterDisplayName.set(rep.productKey, familyMeta.label);
+      clusterMethodByRep.set(rep.productKey, familyMeta.method);
     } else {
       clusterMethodByRep.set(rep.productKey, 'token_similarity');
     }

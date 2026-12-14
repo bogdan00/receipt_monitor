@@ -14,6 +14,7 @@ import type {
   ForecastConfidence,
   ForecastDebugInfo,
   InactiveReason,
+  LlmProductClassification,
   ProductAlias,
   ProductForecast,
   PurchaseObservation,
@@ -60,6 +61,10 @@ export interface ForecastOptions {
    * Defaults to true; per-SKU `excludeFromClustering` opt-outs are always respected.
    */
   enableSmartClustering?: boolean;
+  /** Permanently cached AI SKU classifications from IndexedDB (`llmCatalog`) */
+  llmCatalog?: readonly LlmProductClassification[];
+  /** Apply cached AI categories & staple groups (default true; falls back to deterministic rules when false/uncached) */
+  enableLlmClassification?: boolean;
 }
 
 /**
@@ -191,6 +196,7 @@ interface AggregatedBucket {
 function resolveBucketDisplayName(
   prefDisplayName: string | undefined,
   clusterFamilyLabel: string | undefined,
+  llmCleanName: string | undefined,
   latestDisplayName: string,
 ): string {
   if (prefDisplayName && prefDisplayName.trim()) {
@@ -199,7 +205,82 @@ function resolveBucketDisplayName(
   if (clusterFamilyLabel && clusterFamilyLabel.trim()) {
     return clusterFamilyLabel;
   }
+  if (llmCleanName && llmCleanName.trim()) {
+    return llmCleanName;
+  }
   return latestDisplayName;
+}
+
+function resolveBucketCategory(
+  prefCategory: string | undefined,
+  llmCategory: string | undefined,
+  fallbackDisplayName: string,
+): string {
+  if (prefCategory && prefCategory.trim()) {
+    return prefCategory;
+  }
+  if (llmCategory && llmCategory.trim()) {
+    return llmCategory;
+  }
+  return inferCategory(fallbackDisplayName);
+}
+
+export interface UnclassifiedCatalogItem {
+  productKey: string;
+  sourceName: string;
+  unit: BaseUnit;
+}
+
+/**
+ * Collects unique canonical receipt SKUs that do not yet have a cached AI classification
+ * (or all SKUs when `includeAlreadyClassified` is true for a manual Re-classify All).
+ */
+export function collectUnclassifiedCatalogItems(
+  receipts: readonly Receipt[],
+  aliases: readonly ProductAlias[],
+  llmCatalog: readonly LlmProductClassification[],
+  includeAlreadyClassified: boolean = false,
+): { totalUnique: number; classifiedCount: number; pending: UnclassifiedCatalogItem[] } {
+  const cachedKeys = new Set(llmCatalog.map((c) => c.productKey));
+  const latestByKey = new Map<string, { ts: number; sourceName: string; unit: BaseUnit }>();
+
+  for (const receipt of receipts) {
+    if (receipt.items.length === 0) continue;
+    const ts = new Date(receipt.purchasedAt).getTime();
+    const safeTs = Number.isFinite(ts) ? ts : 0;
+    for (const item of receipt.items) {
+      const canonicalKey = resolveCanonicalKey(item.productKey, aliases);
+      const existing = latestByKey.get(canonicalKey);
+      if (!existing || safeTs >= existing.ts) {
+        latestByKey.set(canonicalKey, {
+          ts: safeTs,
+          sourceName: item.rawName || item.displayName,
+          unit: item.unit,
+        });
+      }
+    }
+  }
+
+  let classifiedCount = 0;
+  const pending: UnclassifiedCatalogItem[] = [];
+  for (const [productKey, info] of latestByKey.entries()) {
+    const isCached = cachedKeys.has(productKey);
+    if (isCached) classifiedCount += 1;
+    if (includeAlreadyClassified || !isCached) {
+      pending.push({
+        productKey,
+        sourceName: info.sourceName,
+        unit: info.unit,
+      });
+    }
+  }
+
+  pending.sort((a, b) => a.productKey.localeCompare(b.productKey));
+  return {
+    totalUnique: latestByKey.size,
+    classifiedCount,
+    pending,
+  };
 }
 
 function computeMedian(values: readonly number[]): number {
@@ -297,6 +378,7 @@ function addDaysIso(baseMs: number, days: number): string {
 function applySmartClusteringToBuckets(
   rawBuckets: Map<string, AggregatedBucket>,
   trackedMap: ReadonlyMap<string, TrackedProduct>,
+  llmMap: ReadonlyMap<string, LlmProductClassification>,
 ): Map<string, AggregatedBucket> {
   const excludedKeys = new Set<string>();
   for (const [key, pref] of trackedMap.entries()) {
@@ -308,8 +390,14 @@ function applySmartClusteringToBuckets(
   const candidates: ClusterCandidate[] = [];
   for (const bucket of rawBuckets.values()) {
     const pref = trackedMap.get(bucket.canonicalKey);
-    const displayName = pref?.displayName || bucket.latestDisplayName;
-    const category = pref?.category || inferCategory(displayName);
+    const llm = llmMap.get(bucket.canonicalKey);
+    const displayName = resolveBucketDisplayName(
+      pref?.displayName,
+      undefined,
+      llm?.cleanName,
+      bucket.latestDisplayName,
+    );
+    const category = resolveBucketCategory(pref?.category, llm?.category, displayName);
     candidates.push({
       productKey: bucket.canonicalKey,
       displayName,
@@ -317,6 +405,8 @@ function applySmartClusteringToBuckets(
       unit: bucket.unit,
       purchaseCount: bucket.observations.length,
       latestTimestamp: bucket.latestTimestamp,
+      llmClassified: llm !== undefined,
+      llmStapleGroup: llm ? llm.stapleGroup : undefined,
     });
   }
 
@@ -383,10 +473,18 @@ export function computePantryForecasts(
     options.maxCadenceDays ?? DEFAULT_MAX_CADENCE_DAYS,
   );
   const enableSmartClustering = options.enableSmartClustering ?? true;
+  const enableLlmClassification = options.enableLlmClassification ?? true;
 
   const trackedMap = new Map<string, TrackedProduct>();
   for (const tp of trackedProducts) {
     trackedMap.set(tp.productKey, tp);
+  }
+
+  const llmMap = new Map<string, LlmProductClassification>();
+  if (enableLlmClassification && options.llmCatalog) {
+    for (const entry of options.llmCatalog) {
+      llmMap.set(entry.productKey, entry);
+    }
   }
 
   const rawBuckets = new Map<string, AggregatedBucket>();
@@ -450,7 +548,7 @@ export function computePantryForecasts(
   }
 
   const buckets = enableSmartClustering
-    ? applySmartClusteringToBuckets(rawBuckets, trackedMap)
+    ? applySmartClusteringToBuckets(rawBuckets, trackedMap, llmMap)
     : rawBuckets;
 
   const forecasts: ProductForecast[] = [];
@@ -462,12 +560,14 @@ export function computePantryForecasts(
     const latestEvent = events[events.length - 1];
 
     const pref = trackedMap.get(bucket.canonicalKey);
+    const llm = llmMap.get(bucket.canonicalKey);
     const displayName = resolveBucketDisplayName(
       pref?.displayName,
       bucket.clusterFamilyLabel,
+      llm?.cleanName,
       bucket.latestDisplayName,
     );
-    const category = pref?.category || inferCategory(displayName);
+    const category = resolveBucketCategory(pref?.category, llm?.category, displayName);
 
     const avgUnitPrice =
       Math.round(
@@ -618,6 +718,7 @@ export function computePantryForecasts(
       inactiveReason,
       clusterMethod: bucket.clusterMethod,
       clusterFamilyLabel: bucket.clusterFamilyLabel ?? null,
+      llmModel: llm?.model ?? null,
       sameDayEventCount: events.length,
       rawIntervalsDays: rawIntervalPairs.map((p) => Math.round(p.dtDays * 10) / 10),
       usedIntervalsDays: usedIntervalPairs.map((p) => Math.round(p.dtDays * 10) / 10),

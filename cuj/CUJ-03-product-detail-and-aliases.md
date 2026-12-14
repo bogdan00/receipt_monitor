@@ -22,14 +22,19 @@ Let users inspect a staple's purchase history and unit price trend, correct the 
    - Equivalent household staples bought under different varieties, brands, pack sizes, or Lidl barcodes automatically cluster into a single combined depletion forecast — for example, `Ardei rosu` + `Ardei capia` + `Ardei gras` combine under **Ardei**, `Rosii` + `Rosii cherry` combine under **Rosii**, egg packs combine under **Oua**, bread loaves combine under **Paine**, deli ham/prosciutto SKUs combine under **Sunca / Prosciutto**, and cheeses combine under **Cascaval / Branza Feliata**, **Telemea / Feta**, and **Mozzarella** (using cadence-anchored projection whenever a family mixes weighed `kg` and packaged `pcs` SKUs) — while distinct culinary or dietary variants (`Ardei iute` vs `Ardei gras`, `Sos de rosii` vs `Rosii`, `Chifle pentru hamburger` vs `Paine`, `Crema de telemea` vs `Telemea`, `Apa plata` vs `Apa minerala`, `Lapte Bio` vs `Pilos Lapte`) stay separate.
    - Pantry cards display a variant count indicator (`2 variants`, `3 variants`), and searching Pantry matches any grouped variant's name (searching `"capia"` surfaces the `Ardei` card).
    - Opening the clustered staple's **Product Detail** sheet lists all **Auto-Grouped Variants** with their individual purchase counts and a one-tap **Keep Separate** button to exclude any specific SKU from auto-clustering (reversible via **Re-enable Auto-Grouping** on that SKU's detail sheet).
-4. **Manual Alias Merge:** In the Product Detail view, the user selects another product (e.g., `Lapte Bio 3.5%`) to merge into the current staple.
+4. **AI Categorization & Grouping (Vertex AI Gemini, Cached Permanently per SKU):**
+   - Enabled by default when a proxy URL is configured (toggleable under **Settings → Forecast & Appearance → AI Categorization & Grouping (Gemini)**).
+   - Sends **only** unseen anonymized product names and units (never barcodes, prices, dates, stores, or credentials) in bounded batches, caches results permanently in IndexedDB (`llmCatalog`), and updates Pantry categories and staple groupings live in place.
+   - Automatically runs on newly synced unseen SKUs after Lidl sync, and exposes manual **Categorize with AI** (unclassified SKUs only; 0 calls when already cached) and **Re-classify All** controls with live batch progress.
+   - Falls back seamlessly to local deterministic categorization and clustering when offline, disabled, or if the AI endpoint is unavailable; manual aliases and **Keep Separate** exclusions always take precedence.
+5. **Manual Alias Merge:** In the Product Detail view, the user selects another product (e.g., `Lapte Bio 3.5%`) to merge into the current staple.
    - All historical purchases from both SKUs combine into one unified consumption timeline and forecast immediately in place.
-   - Manual alias rules always take precedence over auto-clustering and persist across page reloads.
+   - Manual alias rules always take precedence over AI and deterministic clustering and persist across page reloads.
 
 ## Edge Cases
 - Ignoring a staple removes it from active depletion alerts and the shopping list while keeping it recoverable under "Show ignored".
 - Unmerging a manual alias or tapping **Keep Separate** on an auto-clustered variant restores both staples cleanly without losing original receipt line items.
-- Turning **Smart Similar-Item Grouping** off in Settings immediately separates auto-grouped items while keeping manual `ProductAlias` merges intact.
+- Turning **Smart Similar-Item Grouping** or **AI Categorization** off in Settings immediately updates the Pantry live without losing cached classifications or manual `ProductAlias` merges.
 - Flat prices (all purchases at the exact same price), single-purchase items, or zero-price manual entries render cleanly without NaN coordinates or broken SVG axes.
 
 ## Acceptance Criteria
@@ -37,6 +42,7 @@ Let users inspect a staple's purchase history and unit price trend, correct the 
 - [ ] Grouped or merged staples render multiple color-coded lines (one per variant) and a color legend on the Price History Graph.
 - [ ] Clicking **Mark Out Now** immediately transitions the staple to `Overdue` / `0` remaining and adds it to the Shopping List; persists across reload.
 - [ ] Similar produce/staple variants (e.g., `Ardei Rosu` and `Ardei Capia`) automatically cluster into one combined forecast (`Ardei`), show a variant count badge, match variant-name search, and can be separated with **Keep Separate** (persisting across reload) or toggled globally in Settings.
+- [ ] Running **Categorize with AI** classifies unseen SKUs via `/classify`, updates categories & staple groups live in place, persists across reload, issues 0 redundant calls on already-classified SKUs, and degrades cleanly when turned off.
 - [ ] Merging two milk products manually combines their purchase counts and updates the forecast live in place and across reload.
 - [ ] Toggling **Ignore** hides the item from active alerts without deleting underlying receipts.
 

@@ -12,6 +12,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    id: '2026-12-14-vertex-ai-gemini-categorization',
+    date: '2026-12-14',
+    title: 'AI Product Categorization & Staple Grouping (Vertex AI Gemini)',
+    highlights: [
+      'Unseen Lidl product names can now be classified automatically by Vertex AI Gemini (gemini-3.5-flash-lite, EU region) via your GCP proxy into clean grocery categories and household staple groups.',
+      'Only anonymized product names and units are sent (never prices, dates, barcodes, or store locations), and results are cached permanently per item in IndexedDB so known items stay 100% offline with zero repeat LLM calls.',
+      'Manual overrides, manual merges, and Keep Separate exclusions always take precedence, and local deterministic categorization remains active as a seamless offline fallback.',
+    ],
+  },
+  {
     id: '2026-12-14-bread-ham-cheese-clustering',
     date: '2026-12-14',
     title: 'Unified Bread, Ham & Cheese Staple Grouping',

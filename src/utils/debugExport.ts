@@ -16,6 +16,7 @@ export interface DebugReportPreferences {
   inactiveCutoffDays: number;
   maxCadenceDays: number;
   smartClusteringEnabled: boolean;
+  aiCategorizationEnabled?: boolean;
   country: string;
 }
 

@@ -37,6 +37,11 @@ export async function lidlReceiptProxy(
     .filter(Boolean);
 
   const accessKey = (process.env.PROXY_ACCESS_KEY ?? '').trim();
+  const vertexAi = {
+    projectId: (process.env.GCP_PROJECT_ID ?? process.env.GOOGLE_CLOUD_PROJECT ?? '').trim() || undefined,
+    location: (process.env.VERTEX_AI_LOCATION ?? '').trim() || undefined,
+    model: (process.env.VERTEX_AI_MODEL ?? '').trim() || undefined,
+  };
 
   const normalizedReq: ProxyHttpRequest = {
     method: req.method,
@@ -46,7 +51,7 @@ export async function lidlReceiptProxy(
   };
 
   try {
-    const result = await handleProxyRequest(normalizedReq, { allowedOrigins, accessKey });
+    const result = await handleProxyRequest(normalizedReq, { allowedOrigins, accessKey, vertexAi });
     for (const [key, value] of Object.entries(result.headers)) {
       res.set(key, value);
     }
