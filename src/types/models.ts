@@ -178,6 +178,25 @@ export interface ClusteredVariant {
   purchaseCount: number;
 }
 
+export type InactiveReason = 'overdue_cap' | 'infrequent_cadence' | 'stale_one_off';
+
+export type ClusterMethod = 'staple_family' | 'token_similarity' | 'manual_alias' | 'standalone';
+
+export interface ForecastDebugInfo {
+  baseUrgency: DepletionUrgency;
+  inactiveReason: InactiveReason | null;
+  clusterMethod: ClusterMethod;
+  clusterFamilyLabel: string | null;
+  sameDayEventCount: number;
+  rawIntervalsDays: number[];
+  usedIntervalsDays: number[];
+  skippedOutlierIntervalsDays: number[];
+  daysSinceLastPurchase: number;
+  overdueDays: number;
+  inactiveCutoffDays: number;
+  maxCadenceDays: number;
+}
+
 export interface ProductForecast {
   productKey: string;
   displayName: string;
@@ -189,6 +208,10 @@ export interface ProductForecast {
   clusteredVariants: ClusteredVariant[];
   /** True when this SKU was explicitly excluded from auto-clustering by the user */
   excludeFromClustering: boolean;
+  /** Specific explanation when urgency === 'inactive' */
+  inactiveReason: InactiveReason | null;
+  /** Structured forecast & grouping diagnostics for debugging */
+  debug: ForecastDebugInfo;
   pinned: boolean;
   ignored: boolean;
   checkedOnShoppingList: boolean;

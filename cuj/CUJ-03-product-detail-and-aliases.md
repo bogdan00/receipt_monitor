@@ -15,6 +15,7 @@ Let users inspect a staple's purchase history and unit price trend, correct the 
      - Plots normalized unit price (`RON/L`, `RON/kg`, or `RON/pc`) chronologically (`oldest → newest`) with Min / Avg / Max summary stats and trend delta badge.
      - When multiple similar items are grouped or manually merged (e.g., `Ardei` combining `Ardei Rosu` + `Ardei Capia`, or merged milk brands), renders **multiple distinct color-coded lines** on the shared time & price axes with an interactive variant color legend so users can compare variant prices side-by-side.
      - Tapping any data point or legend item highlights that purchase and displays its exact date, normalized unit price, discount savings (if any), and variant name.
+   - **Why Inactive & Forecast Debug Details:** When an item is classified as `Inactive`, the banner explains the exact reason (overdue limit vs. regular-staples cadence limit vs. stale one-off). A collapsible **Forecast & Grouping Debug** section reveals canonical key, clustering method, raw vs. outlier-trimmed intervals, burn rate, and a 1-tap **Copy Debug JSON** action.
    - Quick stock actions: **Mark Out Now** (sets remaining stock to `0` and marks urgency `Overdue`), **Bought Today (+1)** (records an immediate restock anchor and recalculates runout forward), and **Pin** / **Ignore from Forecast** toggles.
 3. **Smart Similar-Item Clustering (Automatic, Reversible):**
    - Enabled by default (toggleable under **Settings → Forecast & Appearance → Smart Similar-Item Grouping**).

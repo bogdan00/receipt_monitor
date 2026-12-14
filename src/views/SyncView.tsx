@@ -73,6 +73,7 @@ export interface SyncViewProps {
   onMaxCadenceChange: (days: number) => void;
   onSmartClusteringChange: (enabled: boolean) => void;
   onExportBackup: () => Promise<string>;
+  onExportDebugReport: () => Promise<string>;
   onProxyUrlChange: (url: string) => void;
   onProxyAccessKeyChange: (key: string) => void;
   onSyncModeChange: (mode: LidlSyncMode) => void;
@@ -128,6 +129,7 @@ export function SyncView({
   onMaxCadenceChange,
   onSmartClusteringChange,
   onExportBackup,
+  onExportDebugReport,
   onProxyUrlChange,
   onProxyAccessKeyChange,
   onSyncModeChange,
@@ -430,6 +432,18 @@ export function SyncView({
     a.click();
     URL.revokeObjectURL(url);
     setBackupFeedback(`Backup saved (${Math.round(json.length / 1024)} KB).`);
+  };
+
+  const handleExportDebug = async () => {
+    const json = await onExportDebugReport();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `receipt-monitor-debug-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBackupFeedback(`Debug report exported (${Math.max(1, Math.round(json.length / 1024))} KB, secrets excluded).`);
   };
 
   const renderConnectionBody = () => {
@@ -1007,6 +1021,14 @@ export function SyncView({
             />
           </label>
         </div>
+        <button
+          type="button"
+          className="btn-subtle"
+          onClick={() => void handleExportDebug()}
+          data-testid="settings-export-debug-btn"
+        >
+          Export Debug Report (JSON, No Secrets)
+        </button>
         {backupFeedback && (
           <div className="banner banner-success" data-testid="settings-backup-feedback">
             {backupFeedback}

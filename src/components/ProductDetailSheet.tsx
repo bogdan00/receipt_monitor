@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import type { ProductAlias, ProductForecast } from '../types/models';
 import { formatDisplayName } from '../domain/normalization';
+import {
+  buildProductDebugSnapshot,
+  formatInactiveReasonMessage,
+} from '../utils/debugExport';
 import { classifyDepletionUrgency, isInactiveUrgency } from '../utils/statusClassifier';
 import { PriceHistoryChart } from './PriceHistoryChart';
 
@@ -43,6 +47,8 @@ export function ProductDetailSheet({
   );
   const [mergeSourceKey, setMergeSourceKey] = useState('');
   const [busy, setBusy] = useState(false);
+  const [debugOpen, setDebugOpen] = useState(false);
+  const [debugCopyMsg, setDebugCopyMsg] = useState<string | null>(null);
 
   const meta = classifyDepletionUrgency(product.urgency);
   const hasMultipleVariants =
@@ -60,6 +66,16 @@ export function ProductDetailSheet({
       await fn();
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCopyItemDebug = async () => {
+    const json = JSON.stringify(buildProductDebugSnapshot(product), null, 2);
+    try {
+      await navigator.clipboard.writeText(json);
+      setDebugCopyMsg('Copied debug JSON');
+    } catch {
+      setDebugCopyMsg('Clipboard unavailable — use Settings → Export Debug Report');
     }
   };
 
@@ -139,8 +155,8 @@ export function ProductDetailSheet({
         {isInactiveUrgency(product.urgency) && (
           <div className="banner banner-info" data-testid="detail-inactive-banner">
             <span>
-              Not bought recently, so this item is paused from alerts and your Shopping List. Tap{' '}
-              <strong>Pin Staple</strong> or <strong>Bought Today</strong> to reactivate it.
+              {formatInactiveReasonMessage(product)} Tap <strong>Pin Staple</strong> or{' '}
+              <strong>Bought Today</strong> to reactivate it.
             </span>
           </div>
         )}
@@ -390,8 +406,77 @@ export function ProductDetailSheet({
             ))}
           </div>
         </div>
+
+        {/* Collapsible Forecast & Grouping Debug Info */}
+        <div className="card card-stack">
+          <div className="row-between">
+            <h3 className="section-title" style={{ fontSize: 14 }}>
+              Forecast &amp; Grouping Debug
+            </h3>
+            <button
+              type="button"
+              className="btn-subtle"
+              style={{ minHeight: 36, padding: '4px 10px' }}
+              aria-expanded={debugOpen}
+              onClick={() => setDebugOpen((v) => !v)}
+              data-testid="product-debug-toggle"
+            >
+              {debugOpen ? 'Hide ▲' : 'Inspect ▼'}
+            </button>
+          </div>
+          {debugOpen && (
+            <div className="card-stack" data-testid="product-debug-panel">
+              <div className="muted-text" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                <div>Key: {product.productKey}</div>
+                <div>
+                  Grouping: {product.debug.clusterMethod}
+                  {product.debug.clusterFamilyLabel ? ` (${product.debug.clusterFamilyLabel})` : ''}
+                </div>
+                <div>
+                  Urgency: {product.debug.baseUrgency} → {product.urgency}
+                  {product.inactiveReason ? ` (${product.inactiveReason})` : ''}
+                </div>
+                <div>
+                  Events: {product.debug.sameDayEventCount} • Last buy:{' '}
+                  {product.debug.daysSinceLastPurchase}d ago • Avg cadence:{' '}
+                  {product.avgIntervalDays === null ? '—' : `${product.avgIntervalDays}d`} (limit{' '}
+                  {product.debug.maxCadenceDays}d)
+                </div>
+                <div>
+                  Used intervals (d):{' '}
+                  {product.debug.usedIntervalsDays.length > 0
+                    ? product.debug.usedIntervalsDays.join(', ')
+                    : 'none'}
+                </div>
+                {product.debug.skippedOutlierIntervalsDays.length > 0 && (
+                  <div>
+                    Trimmed outlier gaps (d):{' '}
+                    {product.debug.skippedOutlierIntervalsDays.join(', ')}
+                  </div>
+                )}
+              </div>
+              <div className="row-between">
+                <button
+                  type="button"
+                  className="btn-subtle"
+                  style={{ minHeight: 36, padding: '4px 12px' }}
+                  onClick={() => void handleCopyItemDebug()}
+                  data-testid="copy-item-debug-btn"
+                >
+                  Copy Debug JSON
+                </button>
+                {debugCopyMsg && (
+                  <span className="muted-text" data-testid="item-debug-feedback">
+                    {debugCopyMsg}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
 }
+
 

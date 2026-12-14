@@ -272,5 +272,38 @@ describe('Pantry Depletion Forecasting Engine', () => {
     });
     expect(withPinnedSpice.find((f) => f.productKey === 'ean:20080003')?.urgency).toBe('stocked');
   });
+
+  it('trims extreme off-Lidl vacation gaps on recurring staples (keeping Eggs active) and live-upgrades legacy 1-pcs egg pack sizes', () => {
+    // Household buys 10-packs of eggs every ~7-10 days, had one 90d summer hiatus, then bought 4d & 1d ago
+    const eggReceipts = [
+      makeMilkReceipt('E1', 120, 1, '4056489950851', '10 Oua L Sol'),
+      makeMilkReceipt('E2', 112, 1, '4056489950851', '10 Oua L Sol'),
+      makeMilkReceipt('E3', 103, 1, '4056489950851', '10 Oua L Sol'),
+      makeMilkReceipt('E4', 94, 1, '4056489950851', '30 Oua M sol'),
+      // 90-day summer hiatus!
+      makeMilkReceipt('E5', 4, 1, '5941905131039', '10 oua eco cod'),
+      makeMilkReceipt('E6', 1, 1, '4056489950851', '10 Oua L Sol'),
+    ];
+    // Simulate legacy already-persisted IndexedDB receipts that had packSize = 1
+    for (const r of eggReceipts) {
+      r.items[0].packSize = 1;
+    }
+
+    const forecasts = computePantryForecasts(eggReceipts, [], [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+      maxCadenceDays: 30,
+    });
+    const eggs = forecasts.find((f) => f.productKey === 'ean:4056489950851');
+    expect(eggs).toBeDefined();
+    // 90d gap trimmed -> stays ACTIVE even under strict 30d Regular Staples filter!
+    expect(eggs!.urgency).not.toBe('inactive');
+    expect(eggs!.inactiveReason).toBeNull();
+    expect(eggs!.avgIntervalDays).toBeLessThan(15);
+    expect(eggs!.debug.skippedOutlierIntervalsDays).toEqual([90]);
+    // Live pack-size upgrade scaled 10 Oua L Sol -> 10 pcs!
+    expect(eggs!.lastPurchaseQty).toBe(10);
+  });
 });
+
 

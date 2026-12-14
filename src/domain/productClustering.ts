@@ -17,7 +17,7 @@
  *   deterministic Union-Find.
  */
 
-import type { BaseUnit, ClusteredVariant } from '../types/models';
+import type { BaseUnit, ClusteredVariant, ClusterMethod } from '../types/models';
 import { normalizeTextKey } from './normalization';
 
 export interface ClusterCandidate {
@@ -36,6 +36,8 @@ export interface ProductClusterPlan {
   clusterDisplayName: Map<string, string>;
   /** Auto-grouped variants per representative key (only populated when cluster size >= 2) */
   clusterVariantsByRep: Map<string, ClusteredVariant[]>;
+  /** Clustering method that formed each representative cluster */
+  clusterMethodByRep: Map<string, ClusterMethod>;
 }
 
 interface StapleFamilySpec {
@@ -44,6 +46,8 @@ interface StapleFamilySpec {
   headStems: readonly string[];
   allowedCategories: readonly string[];
   excludeModifiers?: readonly string[];
+  /** When true, stem may appear after a brand prefix (e.g., "La Provincia Oua Gaini", "Agroland Oua Curcubeu") */
+  matchAnyPosition?: boolean;
 }
 
 const STAPLE_FAMILIES: readonly StapleFamilySpec[] = [
@@ -322,9 +326,24 @@ const STAPLE_FAMILIES: readonly StapleFamilySpec[] = [
   {
     id: 'oua',
     label: 'Oua',
-    headStems: ['oua', 'ou', 'eggs', 'egg'],
+    headStems: ['oua', 'eggs', 'egg'],
     allowedCategories: ['Eggs'],
-    excludeModifiers: ['ciocolata', 'kinder', 'surpriza', 'vopsea'],
+    matchAnyPosition: true,
+    excludeModifiers: [
+      'ciocolata',
+      'cioc',
+      'kinder',
+      'surpriza',
+      'surp',
+      'vopsea',
+      'paste',
+      'spaghete',
+      'taitei',
+      'fidea',
+      'maioneza',
+      'bomba',
+      'baie',
+    ],
   },
 ];
 
@@ -539,9 +558,11 @@ function stripPackMeasurements(normalized: string): string {
 }
 
 function tokenizeWithoutBrands(displayName: string): string[] {
-  // Preserve decimal percentages like "3.5%" or "3,5%" before punctuation stripping
+  // Preserve decimal percentages like "3.5%" or "3,5%" and split glued egg counts like "10Oua"
   const withPreservedPercents = displayName.replace(/(\d+)[.,](\d+)\s*%/g, '$1p$2%');
-  const normalized = normalizeTextKey(withPreservedPercents).replace(/(\d+)p(\d+)%/g, '$1.$2%');
+  const normalized = normalizeTextKey(withPreservedPercents)
+    .replace(/(\d+)p(\d+)%/g, '$1.$2%')
+    .replace(/\b(\d+)(oua)\b/g, '$1 $2');
   const withoutPacks = stripPackMeasurements(normalized);
   if (!withoutPacks) return [];
   const rawTokens = withoutPacks.split(' ');
@@ -556,10 +577,30 @@ function tokenizeWithoutBrands(displayName: string): string[] {
   return out;
 }
 
+function findMatchingFamilyForTokens(
+  tokens: readonly string[],
+  category: string,
+): { family: StapleFamilySpec; matchIndex: number } | null {
+  const headFamily = STEM_TO_FAMILY.get(tokens[0]);
+  if (headFamily && headFamily.allowedCategories.includes(category)) {
+    return { family: headFamily, matchIndex: 0 };
+  }
+  for (let i = 1; i < tokens.length; i += 1) {
+    const candidate = STEM_TO_FAMILY.get(tokens[i]);
+    if (
+      candidate &&
+      candidate.matchAnyPosition &&
+      candidate.allowedCategories.includes(category)
+    ) {
+      return { family: candidate, matchIndex: i };
+    }
+  }
+  return null;
+}
+
 /**
  * Stage 1: Matches a product against curated Romanian/English fresh produce & egg families.
- * Requires the family head noun to appear as the first non-brand token and rejects any
- * disqualifying processed/culinary modifier.
+ * Rejects any disqualifying processed/culinary modifier.
  */
 export function matchStapleFamily(
   displayName: string,
@@ -568,12 +609,12 @@ export function matchStapleFamily(
   const tokens = tokenizeWithoutBrands(displayName);
   if (tokens.length === 0) return null;
 
-  const head = tokens[0];
-  const family = STEM_TO_FAMILY.get(head);
-  if (!family) return null;
-  if (!family.allowedCategories.includes(category)) return null;
+  const matched = findMatchingFamilyForTokens(tokens, category);
+  if (!matched) return null;
 
-  for (let i = 1; i < tokens.length; i += 1) {
+  const { family, matchIndex } = matched;
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (i === matchIndex) continue;
     const t = tokens[i];
     if (GLOBAL_PROCESSED_EXCLUDES.has(t)) return null;
     if (family.excludeModifiers && family.excludeModifiers.includes(t)) return null;
@@ -725,6 +766,7 @@ export function buildProductClusterPlan(
   const keyToClusterRep = new Map<string, string>();
   const clusterDisplayName = new Map<string, string>();
   const clusterVariantsByRep = new Map<string, ClusteredVariant[]>();
+  const clusterMethodByRep = new Map<string, ClusterMethod>();
 
   const eligible: ClusterCandidate[] = [];
   for (const cand of candidates) {
@@ -735,7 +777,7 @@ export function buildProductClusterPlan(
   }
 
   if (eligible.length < 2) {
-    return { keyToClusterRep, clusterDisplayName, clusterVariantsByRep };
+    return { keyToClusterRep, clusterDisplayName, clusterVariantsByRep, clusterMethodByRep };
   }
 
   const uf = new UnionFind();
@@ -814,6 +856,9 @@ export function buildProductClusterPlan(
     const familyLabel = familyLabelByKey.get(rep.productKey);
     if (familyLabel) {
       clusterDisplayName.set(rep.productKey, familyLabel);
+      clusterMethodByRep.set(rep.productKey, 'staple_family');
+    } else {
+      clusterMethodByRep.set(rep.productKey, 'token_similarity');
     }
     const variants: ClusteredVariant[] = [];
     for (const m of sorted) {
@@ -827,5 +872,5 @@ export function buildProductClusterPlan(
     clusterVariantsByRep.set(rep.productKey, variants);
   }
 
-  return { keyToClusterRep, clusterDisplayName, clusterVariantsByRep };
+  return { keyToClusterRep, clusterDisplayName, clusterVariantsByRep, clusterMethodByRep };
 }

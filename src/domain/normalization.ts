@@ -75,11 +75,20 @@ export function extractPackInfo(rawName: string, isWeight: boolean): ParsedPackI
     }
   }
 
-  // Count pack e.g. "10 buc", "12pcs", "6 role"
+  // Count pack e.g. "10 buc", "12pcs", "6 role", or Romanian egg packs "10 Oua", "30 Oua", "10Oua"
   const pcsMatch = trimmed.match(/\b(\d+)\s*(buc|pcs|role|plicuri)\b/i);
   if (pcsMatch) {
     const val = Number(pcsMatch[1]);
     if (Number.isFinite(val) && val > 0) {
+      return { packSize: val, unit: 'pcs', cleanedName: formatDisplayName(trimmed) };
+    }
+  }
+
+  const normalizedForEggs = normalizeTextKey(trimmed);
+  const eggCountMatch = normalizedForEggs.match(/(?:^|\s)(\d+)\s*oua\b/i);
+  if (eggCountMatch) {
+    const val = Number(eggCountMatch[1]);
+    if (Number.isFinite(val) && val >= 2 && val <= 60) {
       return { packSize: val, unit: 'pcs', cleanedName: formatDisplayName(trimmed) };
     }
   }
@@ -138,11 +147,15 @@ export function deriveProductKey(rawName: string, barcode?: string): string {
  * Infers a household pantry category from Romanian & English staple keywords.
  */
 export function inferCategory(displayName: string): string {
-  const n = normalizeTextKey(displayName);
+  // Split glued digit+word like "10Oua" -> "10 oua" for clean keyword matching
+  const n = normalizeTextKey(displayName).replace(/\b(\d+)(oua)\b/g, '$1 $2');
   if (/\b(lapte|milk|iaurt|yogurt|unt|butter|branza|cascaval|smantana|kefir|sana|telemea|mozzarella)\b/.test(n)) {
     return 'Dairy';
   }
-  if (/\b(oua|egg|eggs)\b/.test(n) && !/\b(ciocolata|kinder|surpriza|vopsea)\b/.test(n)) {
+  if (
+    /\b(oua|egg|eggs)\b/.test(n) &&
+    !/\b(ciocolata|cioc|kinder|surpriza|surp|vopsea|paste|spaghete|taitei|fidea|bomba|baie)\b/.test(n)
+  ) {
     return 'Eggs';
   }
   if (/\b(paine|bread|chifle|bagheta|franzela|toast|covrig|croissant|lipie|placinta|tarta|cozonac)\b/.test(n)) {

@@ -12,6 +12,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    id: '2026-12-14-eggs-outlier-trimming-and-debug-export',
+    date: '2026-12-14',
+    title: 'Better Egg Grouping, Outlier-Gap Protection & Debug Export',
+    highlights: [
+      'Brand-prefixed and glued egg labels (e.g., La Provincia Oua, Agroland Oua, Albert 10Oua) now cluster into Oua, and 10/30-egg pack counts normalize automatically even for already-stored receipts.',
+      'Extreme vacation or off-Lidl gaps are now trimmed when computing cadence for recurring staples so a past hiatus no longer marks active staples like Eggs as Inactive.',
+      'Added exact Why Inactive explanations, a collapsible Forecast & Grouping Debug inspector inside Product Detail, and a secret-free Export Debug Report button in Settings.',
+    ],
+  },
+  {
     id: '2026-12-13-price-history-graphs',
     date: '2026-12-13',
     title: 'Interactive Multi-Line Price History Graphs',

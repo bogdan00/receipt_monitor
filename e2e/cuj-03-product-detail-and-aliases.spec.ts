@@ -128,6 +128,12 @@ test.describe('CUJ-03: Product Detail, Stock Overrides & Alias Merging', () => {
     await expect(page.getByTestId('price-point-readout')).toContainText(/Ardei Capia/i);
     await expect(page.getByTestId('price-point-readout')).toContainText(/15\.99 RON\/kg/i);
 
+    // Inspect Forecast & Grouping Debug details inside Product Detail
+    await page.getByTestId('product-debug-toggle').click();
+    await expect(page.getByTestId('product-debug-panel')).toBeVisible();
+    await expect(page.getByTestId('product-debug-panel')).toContainText(/staple_family/i);
+    await expect(page.getByTestId('product-debug-panel')).toContainText(/ean:20077701/i);
+
     // Verify Auto-Grouped Similar Items list -> click Keep Separate on Ardei Capia
     await expect(page.getByTestId('auto-cluster-section')).toBeVisible();
     await expect(page.getByTestId('auto-cluster-variants-list')).toContainText(/Ardei Capia/i);

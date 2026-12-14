@@ -483,5 +483,8 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     await page.getByTestId('update-now-btn').click();
     await expect(page.getByTestId('update-status-feedback')).toContainText(/already on the latest version/i);
     await expect(page.getByTestId('force-refresh-btn')).toBeVisible();
+
+    await page.getByTestId('settings-export-debug-btn').click();
+    await expect(page.getByTestId('settings-backup-feedback')).toContainText(/Debug report exported/i);
   });
 });

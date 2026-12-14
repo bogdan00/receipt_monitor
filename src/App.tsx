@@ -74,6 +74,7 @@ import {
 } from './sync/syncProgress';
 import { classifySyncStatus } from './utils/statusClassifier';
 import { parsePairingFragment } from './utils/pairingLink';
+import { buildAppDebugReport } from './utils/debugExport';
 import { PantryView } from './views/PantryView';
 import { ShoppingListView } from './views/ShoppingListView';
 import { ReceiptsView } from './views/ReceiptsView';
@@ -642,6 +643,23 @@ export function App() {
     return JSON.stringify(payload, null, 2);
   };
 
+  const handleExportDebugReport = async (): Promise<string> => {
+    const report = buildAppDebugReport({
+      receipts,
+      forecasts,
+      aliases,
+      preferences: {
+        theme,
+        horizonDays,
+        inactiveCutoffDays,
+        maxCadenceDays,
+        smartClusteringEnabled,
+        country,
+      },
+    });
+    return JSON.stringify(report, null, 2);
+  };
+
   const handleClearAllData = async () => {
     await clearAllData();
     setSyncDiagnostics([]);
@@ -795,6 +813,7 @@ export function App() {
                 onMaxCadenceChange={handleMaxCadenceChange}
                 onSmartClusteringChange={handleSmartClusteringChange}
                 onExportBackup={handleExportBackup}
+                onExportDebugReport={handleExportDebugReport}
                 onProxyUrlChange={handleProxyUrlChange}
                 onProxyAccessKeyChange={handleProxyAccessKeyChange}
                 onSyncModeChange={handleSyncModeChange}

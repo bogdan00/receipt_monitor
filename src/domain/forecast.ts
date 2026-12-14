@@ -9,8 +9,11 @@
 import type {
   BaseUnit,
   ClusteredVariant,
+  ClusterMethod,
   DepletionUrgency,
   ForecastConfidence,
+  ForecastDebugInfo,
+  InactiveReason,
   ProductAlias,
   ProductForecast,
   PurchaseObservation,
@@ -18,7 +21,7 @@ import type {
   TrackedProduct,
 } from '../types/models';
 import { classifyDepletionUrgency, isOverdueSortedAscending } from '../utils/statusClassifier';
-import { inferCategory, resolveCanonicalKey } from './normalization';
+import { extractPackInfo, inferCategory, resolveCanonicalKey } from './normalization';
 import { buildProductClusterPlan, type ClusterCandidate } from './productClustering';
 
 const MS_PER_DAY = 86_400_000;
@@ -182,6 +185,7 @@ interface AggregatedBucket {
   observations: PurchaseObservation[];
   clusteredVariants: ClusteredVariant[];
   clusterFamilyLabel?: string;
+  clusterMethod: ClusterMethod;
 }
 
 function resolveBucketDisplayName(
@@ -196,6 +200,72 @@ function resolveBucketDisplayName(
     return clusterFamilyLabel;
   }
   return latestDisplayName;
+}
+
+function computeMedian(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid];
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Trims extreme vacation / other-store gaps (e.g. a 90d summer hiatus in a staple
+ * normally bought every 7–14d) when there are >= 4 intervals, while leaving truly
+ * consistent infrequent staples (e.g. [100d, 100d, 100d, 100d]) untouched.
+ */
+function filterOutlierIntervalGaps(
+  pairs: ReadonlyArray<{ dtDays: number; rate: number }>,
+): {
+  used: Array<{ dtDays: number; rate: number }>;
+  skippedDays: number[];
+} {
+  if (pairs.length < 4) {
+    return { used: [...pairs], skippedDays: [] };
+  }
+  const medianDt = computeMedian(pairs.map((p) => p.dtDays));
+  const outlierCapDays = Math.max(45, medianDt * 3);
+
+  const used: Array<{ dtDays: number; rate: number }> = [];
+  const skippedDays: number[] = [];
+  for (const pair of pairs) {
+    if (pair.dtDays > outlierCapDays) {
+      skippedDays.push(Math.round(pair.dtDays * 10) / 10);
+    } else {
+      used.push(pair);
+    }
+  }
+  if (used.length === 0) {
+    return { used: [...pairs], skippedDays: [] };
+  }
+  return { used, skippedDays };
+}
+
+function resolveEffectivePackSize(
+  rawName: string,
+  isWeight: boolean,
+  storedPackSize: number,
+  storedUnit: BaseUnit,
+): number {
+  // Live-upgrade legacy stored "10 Oua" / "30 Oua" / "10Oua" items that were persisted as 1 pcs
+  if (!isWeight && storedUnit === 'pcs' && storedPackSize === 1) {
+    const parsed = extractPackInfo(rawName, false);
+    if (parsed.unit === 'pcs' && parsed.packSize > 1) {
+      return parsed.packSize;
+    }
+  }
+  return storedPackSize;
+}
+
+function determineInactiveReason(params: {
+  dormantOverdue: boolean;
+  infrequent: boolean;
+  avgIntervalDays: number | null;
+}): InactiveReason | null {
+  if (params.dormantOverdue) return 'overdue_cap';
+  if (!params.infrequent) return null;
+  if (params.avgIntervalDays !== null) return 'infrequent_cadence';
+  return 'stale_one_off';
 }
 
 /**
@@ -257,6 +327,8 @@ function applySmartClusteringToBuckets(
     const repKey = plan.keyToClusterRep.get(bucket.canonicalKey) ?? bucket.canonicalKey;
     const existing = clustered.get(repKey);
     if (!existing) {
+      const autoMethod = plan.clusterMethodByRep.get(repKey);
+      const clusterMethod: ClusterMethod = autoMethod ?? bucket.clusterMethod;
       clustered.set(repKey, {
         canonicalKey: repKey,
         barcodes: new Set(bucket.barcodes),
@@ -267,6 +339,7 @@ function applySmartClusteringToBuckets(
         observations: [...bucket.observations],
         clusteredVariants: plan.clusterVariantsByRep.get(repKey) ?? [],
         clusterFamilyLabel: plan.clusterDisplayName.get(repKey),
+        clusterMethod,
       });
       if (bucket.canonicalKey !== repKey) {
         clustered.get(repKey)!.mergedKeys.add(bucket.canonicalKey);
@@ -325,7 +398,13 @@ export function computePantryForecasts(
 
     for (const item of receipt.items) {
       const canonicalKey = resolveCanonicalKey(item.productKey, aliases);
-      const baseQty = Math.max(0.01, item.quantity * item.packSize);
+      const effectivePackSize = resolveEffectivePackSize(
+        item.rawName,
+        item.isWeight,
+        item.packSize,
+        item.unit,
+      );
+      const baseQty = Math.max(0.01, item.quantity * effectivePackSize);
 
       let bucket = rawBuckets.get(canonicalKey);
       if (!bucket) {
@@ -338,6 +417,7 @@ export function computePantryForecasts(
           unit: item.unit,
           observations: [],
           clusteredVariants: [],
+          clusterMethod: 'standalone',
         };
         rawBuckets.set(canonicalKey, bucket);
       }
@@ -345,6 +425,7 @@ export function computePantryForecasts(
       if (item.barcode) bucket.barcodes.add(item.barcode);
       if (item.productKey !== canonicalKey) {
         bucket.mergedKeys.add(item.productKey);
+        bucket.clusterMethod = 'manual_alias';
       }
       if (ts >= bucket.latestTimestamp) {
         bucket.latestTimestamp = ts;
@@ -394,16 +475,18 @@ export function computePantryForecasts(
       ) / 100;
 
     // Compute interval rates (units consumed per day between purchase i and i+1)
-    const intervalDaysList: number[] = [];
-    const intervalRates: number[] = [];
-
+    const rawIntervalPairs: Array<{ dtDays: number; rate: number }> = [];
     for (let i = 0; i < events.length - 1; i += 1) {
       const dtDays = (events[i + 1].timestampMs - events[i].timestampMs) / MS_PER_DAY;
       if (dtDays >= MIN_INTERVAL_DAYS && dtDays <= MAX_INTERVAL_DAYS) {
-        intervalDaysList.push(dtDays);
-        intervalRates.push(events[i].baseQuantity / dtDays);
+        rawIntervalPairs.push({ dtDays, rate: events[i].baseQuantity / dtDays });
       }
     }
+
+    const { used: usedIntervalPairs, skippedDays: skippedOutlierIntervalsDays } =
+      filterOutlierIntervalGaps(rawIntervalPairs);
+    const intervalDaysList = usedIntervalPairs.map((p) => p.dtDays);
+    const intervalRates = usedIntervalPairs.map((p) => p.rate);
 
     let dailyRate = 0;
     let avgIntervalDays: number | null = null;
@@ -512,7 +595,27 @@ export function computePantryForecasts(
       pinned,
       markedOutAfterPurchase,
     });
-    const urgency: DepletionUrgency = dormantOverdue || infrequent ? 'inactive' : baseUrgency;
+    const inactiveReason = determineInactiveReason({
+      dormantOverdue,
+      infrequent,
+      avgIntervalDays,
+    });
+    const urgency: DepletionUrgency = inactiveReason !== null ? 'inactive' : baseUrgency;
+
+    const debug: ForecastDebugInfo = {
+      baseUrgency,
+      inactiveReason,
+      clusterMethod: bucket.clusterMethod,
+      clusterFamilyLabel: bucket.clusterFamilyLabel ?? null,
+      sameDayEventCount: events.length,
+      rawIntervalsDays: rawIntervalPairs.map((p) => Math.round(p.dtDays * 10) / 10),
+      usedIntervalsDays: usedIntervalPairs.map((p) => Math.round(p.dtDays * 10) / 10),
+      skippedOutlierIntervalsDays,
+      daysSinceLastPurchase: Math.round(daysSinceLastPurchase * 10) / 10,
+      overdueDays: Math.round(overdueDays * 10) / 10,
+      inactiveCutoffDays,
+      maxCadenceDays,
+    };
 
     forecasts.push({
       productKey: bucket.canonicalKey,
@@ -523,6 +626,8 @@ export function computePantryForecasts(
       mergedKeys: Array.from(bucket.mergedKeys).sort(),
       clusteredVariants: bucket.clusteredVariants,
       excludeFromClustering: pref?.excludeFromClustering ?? false,
+      inactiveReason,
+      debug,
       pinned: pref?.pinned ?? false,
       ignored: pref?.ignored ?? false,
       checkedOnShoppingList: pref?.checkedOnShoppingList ?? false,

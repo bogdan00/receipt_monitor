@@ -138,6 +138,7 @@ export const JOURNEY_IMPACT_RULES = [
       'src/components/PriceHistoryChart.tsx',
       'src/domain/priceHistory.ts',
       'src/domain/__tests__/priceHistory.test.ts',
+      'src/utils/debugExport.ts',
       'e2e/cuj-03-product-detail-and-aliases.spec.ts',
     ],
     unitTests: [

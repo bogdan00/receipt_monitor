@@ -236,4 +236,33 @@ describe('Smart Similar-Item Clustering Engine', () => {
     expect(disabled.find((f) => f.productKey === 'ean:20070001')?.purchaseCount).toBe(2);
     expect(disabled.find((f) => f.productKey === 'ean:20070002')?.purchaseCount).toBe(1);
   });
+
+  it('clusters brand-prefixed and glued Romanian egg SKUs (La Provincia, Agroland, Albert 10Oua, 30 Oua) into Oua while excluding pasta and chocolate eggs', () => {
+    const candidates: ClusterCandidate[] = [
+      makeCandidate('ean:4056489950851', '10 Oua L Sol', 'pcs', 4),
+      makeCandidate('ean:5941876101727', 'La Provincia Oua Gaini', 'pcs', 2),
+      makeCandidate('ean:5941819001459', 'Agroland Oua Curcubeu', 'pcs', 1),
+      makeCandidate('ean:6420534000057', 'Albert 10Oua M Aer Liber', 'pcs', 1),
+      makeCandidate('ean:4056489950837', '30 Oua M sol', 'pcs', 1),
+      makeCandidate('ean:20679071', 'Spaghete cu ou', 'pcs', 2),
+      makeCandidate('ean:4056489420507', 'Paste proaspete cu ou', 'pcs', 1),
+      makeCandidate('ean:40084107', 'Kinder ou cu surpriza', 'pcs', 1),
+      makeCandidate('ean:6425756602218', 'Bomba baie ou de dino', 'pcs', 1),
+    ];
+
+    const plan = buildProductClusterPlan(candidates);
+    expect(plan.keyToClusterRep.get('ean:5941876101727')).toBe('ean:4056489950851');
+    expect(plan.keyToClusterRep.get('ean:5941819001459')).toBe('ean:4056489950851');
+    expect(plan.keyToClusterRep.get('ean:6420534000057')).toBe('ean:4056489950851');
+    expect(plan.keyToClusterRep.get('ean:4056489950837')).toBe('ean:4056489950851');
+    expect(plan.clusterDisplayName.get('ean:4056489950851')).toBe('Oua');
+    expect(plan.clusterMethodByRep.get('ean:4056489950851')).toBe('staple_family');
+
+    // Non-egg items MUST remain completely separate
+    expect(plan.keyToClusterRep.get('ean:20679071')).toBe('ean:20679071');
+    expect(plan.keyToClusterRep.get('ean:4056489420507')).toBe('ean:4056489420507');
+    expect(plan.keyToClusterRep.get('ean:40084107')).toBe('ean:40084107');
+    expect(plan.keyToClusterRep.get('ean:6425756602218')).toBe('ean:6425756602218');
+  });
 });
+
