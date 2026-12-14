@@ -12,6 +12,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    id: '2026-12-14-bread-ham-cheese-clustering',
+    date: '2026-12-14',
+    title: 'Unified Bread, Ham & Cheese Staple Grouping',
+    highlights: [
+      'Added household staple clustering for Bread (Paine Durum, Paine cu maia, Paine multiseminte, Sandwich Toast → Paine), Deli Ham (Sunca + Prosciutto Cotto → Sunca / Prosciutto), Sliced/Hard Cheese (Cascaval, Branza feliata, Gouda → Cascaval / Branza Feliata), Telemea / Feta, and Mozzarella.',
+      'Fixed Bakery, Dairy, and Meat & Fish categorization for Painea Campionilor, Gouda, Feta, Prosciutto, and other European Lidl labels so staples stay active and show accurately on your Shopping List.',
+      'Protected runout projections for mixed-unit staple families (e.g., weighed kg ham combined with packaged pcs prosciutto) by anchoring to EWMA trip cadence instead of averaging incompatible units.',
+    ],
+  },
+  {
     id: '2026-12-14-eggs-outlier-trimming-and-debug-export',
     date: '2026-12-14',
     title: 'Better Egg Grouping, Outlier-Gap Protection & Debug Export',

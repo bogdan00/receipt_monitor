@@ -149,7 +149,13 @@ export function deriveProductKey(rawName: string, barcode?: string): string {
 export function inferCategory(displayName: string): string {
   // Split glued digit+word like "10Oua" -> "10 oua" for clean keyword matching
   const n = normalizeTextKey(displayName).replace(/\b(\d+)(oua)\b/g, '$1 $2');
-  if (/\b(lapte|milk|iaurt|yogurt|unt|butter|branza|cascaval|smantana|kefir|sana|telemea|mozzarella)\b/.test(n)) {
+  const startsWithPizza = /^pizza\b/.test(n);
+  if (
+    !startsWithPizza &&
+    /\b(lapte|milk|iaurt|yogurt|unt|butter|branza|cascaval|smantana|kefir|sana|telemea|mozzarella|burrata|gouda|edam|cheddar|emmental|feta|parmigiano|parmezan|grana|pecorino|camembert|brie|ricotta|mascarpone|urda|halloumi)\b/.test(
+      n,
+    )
+  ) {
     return 'Dairy';
   }
   if (
@@ -158,7 +164,7 @@ export function inferCategory(displayName: string): string {
   ) {
     return 'Eggs';
   }
-  if (/\b(paine|bread|chifle|bagheta|franzela|toast|covrig|croissant|lipie|placinta|tarta|cozonac)\b/.test(n)) {
+  if (/\b(paine|painea|bread|chifle|chifla|bagheta|franzela|toast|ciabatta|covrig|croissant|lipie|placinta|tarta|cozonac)\b/.test(n)) {
     return 'Bakery';
   }
   if (/\b(cafea|coffee|ceai|tea|cacao|espresso)\b/.test(n)) {
@@ -180,7 +186,12 @@ export function inferCategory(displayName: string): string {
   if (/\b(hartie|detergent|sapun|sampon|servetele|saci|bureti|pasta dinti)\b/.test(n)) {
     return 'Household';
   }
-  if (/\b(pui|porc|vita|curcan|somon|ton|peste|sunca|salam|bacon|carnati|muschi)\b/.test(n)) {
+  if (
+    !startsWithPizza &&
+    /\b(pui|porc|vita|curcan|somon|ton|peste|sunca|prosciutto|jambon|cotto|pastrama|mortadella|parizer|salam|bacon|carnati|muschi)\b/.test(
+      n,
+    )
+  ) {
     return 'Meat & Fish';
   }
   return 'Pantry';

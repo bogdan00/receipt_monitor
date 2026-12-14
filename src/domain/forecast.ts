@@ -488,6 +488,9 @@ export function computePantryForecasts(
     const intervalDaysList = usedIntervalPairs.map((p) => p.dtDays);
     const intervalRates = usedIntervalPairs.map((p) => p.rate);
 
+    const distinctUnits = new Set(sortedAsc.map((o) => o.unit));
+    const hasMixedUnits = distinctUnits.size > 1;
+
     let dailyRate = 0;
     let avgIntervalDays: number | null = null;
     let confidence: ForecastConfidence = 'low';
@@ -509,8 +512,16 @@ export function computePantryForecasts(
         weightedIntervalSum += intervalDaysList[i] * w;
         weightTotal += w;
       }
-      dailyRate = weightedRateSum / weightTotal;
-      avgIntervalDays = Math.round((weightedIntervalSum / weightTotal) * 10) / 10;
+      const avgIntervalRaw = weightedIntervalSum / weightTotal;
+      avgIntervalDays = Math.round(avgIntervalRaw * 10) / 10;
+      if (hasMixedUnits && avgIntervalRaw > 0) {
+        // When a staple family mixes heterogeneous units (e.g., weighed kg ham + packaged pcs ham,
+        // or weighted bread + 1-loaf pcs bread), averaging kg/day with pcs/day distorts runout.
+        // Anchor rate to the EWMA trip cadence in the latest purchase's unit instead.
+        dailyRate = latestEvent.baseQuantity / avgIntervalRaw;
+      } else {
+        dailyRate = weightedRateSum / weightTotal;
+      }
 
       // Confidence based on sample count and interval consistency (CV)
       const meanInt = intervalDaysList.reduce((a, b) => a + b, 0) / intervalDaysList.length;

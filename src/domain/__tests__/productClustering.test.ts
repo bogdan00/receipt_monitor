@@ -264,5 +264,70 @@ describe('Smart Similar-Item Clustering Engine', () => {
     expect(plan.keyToClusterRep.get('ean:40084107')).toBe('ean:40084107');
     expect(plan.keyToClusterRep.get('ean:6425756602218')).toBe('ean:6425756602218');
   });
+
+  it('clusters Bread (Paine), Deli Ham (Sunca / Prosciutto), and core Cheeses (Cascaval, Telemea, Mozzarella) while keeping distinct items separate', () => {
+    const candidates: ClusterCandidate[] = [
+      // Bread
+      makeCandidate('ean:50108', 'Paine Durum', 'pcs', 48),
+      makeCandidate('ean:50596', 'Paine cu maia 20%', 'pcs', 10),
+      makeCandidate('ean:4056489645641', 'Paine multiseminte', 'pcs', 9),
+      makeCandidate('ean:50900', 'Painea Campionilor', 'pcs', 6),
+      makeCandidate('ean:20897291', 'Sandwich Toast', 'pcs', 15),
+      makeCandidate('ean:4056489081784', 'Chifle pentru hamburger', 'pcs', 4),
+      // Deli Ham
+      makeCandidate('ean:2511686002915', 'Sunca pulpa porc', 'kg', 12),
+      makeCandidate('ean:4335619321557', 'Prosciutto Cotto', 'pcs', 6),
+      makeCandidate('ean:20568825', 'Mortadella Bologna', 'pcs', 3),
+      // Sliced / Hard Cheese
+      makeCandidate('ean:20265816', 'Branza feliata', 'pcs', 10),
+      makeCandidate('ean:20588885', 'Cascaval feliat', 'pcs', 6),
+      makeCandidate('ean:20092665', 'Gouda felii', 'pcs', 5),
+      makeCandidate('ean:4335619054042', 'Branza de sandvis felii', 'pcs', 3),
+      makeCandidate('ean:4056489098591', 'Mascarpone', 'pcs', 5),
+      // Telemea / Feta
+      makeCandidate('ean:4056489083054', 'Telemea vaca', 'pcs', 11),
+      makeCandidate('ean:4335619053007', 'Telemea Bio de vaca', 'pcs', 3),
+      makeCandidate('ean:20776800', 'Branza Feta in saramura', 'pcs', 4),
+      makeCandidate('ean:999001', 'Crema de telemea', 'pcs', 2),
+      // Mozzarella
+      makeCandidate('ean:999010', 'Mozzarella Classic', 'pcs', 3),
+      makeCandidate('ean:999011', 'Mozzarella pentru pizza', 'pcs', 2),
+      makeCandidate('ean:4056489721314', 'Burrata din lapte de biv', 'pcs', 3),
+    ];
+
+    const plan = buildProductClusterPlan(candidates);
+
+    // Bread unified into Paine; hamburger buns stay separate
+    expect(plan.keyToClusterRep.get('ean:50596')).toBe('ean:50108');
+    expect(plan.keyToClusterRep.get('ean:4056489645641')).toBe('ean:50108');
+    expect(plan.keyToClusterRep.get('ean:50900')).toBe('ean:50108');
+    expect(plan.keyToClusterRep.get('ean:20897291')).toBe('ean:50108');
+    expect(plan.clusterDisplayName.get('ean:50108')).toBe('Paine');
+    expect(plan.keyToClusterRep.get('ean:4056489081784')).toBe('ean:4056489081784');
+
+    // Ham unified into Sunca / Prosciutto; Mortadella stays separate
+    expect(plan.keyToClusterRep.get('ean:4335619321557')).toBe('ean:2511686002915');
+    expect(plan.clusterDisplayName.get('ean:2511686002915')).toBe('Sunca / Prosciutto');
+    expect(plan.keyToClusterRep.get('ean:20568825')).toBe('ean:20568825');
+
+    // Sliced/hard cheese unified into Cascaval / Branza Feliata; Mascarpone stays separate
+    expect(plan.keyToClusterRep.get('ean:20588885')).toBe('ean:20265816');
+    expect(plan.keyToClusterRep.get('ean:20092665')).toBe('ean:20265816');
+    expect(plan.keyToClusterRep.get('ean:4335619054042')).toBe('ean:20265816');
+    expect(plan.clusterDisplayName.get('ean:20265816')).toBe('Cascaval / Branza Feliata');
+    expect(plan.keyToClusterRep.get('ean:4056489098591')).toBe('ean:4056489098591');
+
+    // Telemea / Feta unified; Crema de telemea stays separate
+    expect(plan.keyToClusterRep.get('ean:4335619053007')).toBe('ean:4056489083054');
+    expect(plan.keyToClusterRep.get('ean:20776800')).toBe('ean:4056489083054');
+    expect(plan.clusterDisplayName.get('ean:4056489083054')).toBe('Telemea / Feta');
+    expect(plan.keyToClusterRep.get('ean:999001')).toBe('ean:999001');
+
+    // Mozzarella + Burrata unified (including "Mozzarella pentru pizza" and "Burrata din lapte de biv")
+    expect(plan.keyToClusterRep.get('ean:999011')).toBe('ean:4056489721314');
+    expect(plan.keyToClusterRep.get('ean:999010')).toBe('ean:4056489721314');
+    expect(plan.clusterDisplayName.get('ean:4056489721314')).toBe('Mozzarella');
+  });
 });
+
 

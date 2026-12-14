@@ -304,6 +304,58 @@ describe('Pantry Depletion Forecasting Engine', () => {
     // Live pack-size upgrade scaled 10 Oua L Sol -> 10 pcs!
     expect(eggs!.lastPurchaseQty).toBe(10);
   });
+
+  it('prevents dimensional distortion when a clustered staple mixes kg and pcs units (e.g. Sunca pulpa porc + Prosciutto Cotto)', () => {
+    const makeHamReceipt = (
+      id: string,
+      daysAgo: number,
+      opts: { barcode: string; name: string; qty: number; isWeight: boolean },
+    ): Receipt =>
+      parseLidlPlusTicket(
+        {
+          id,
+          date: new Date(NOW_MS - daysAgo * DAY_MS).toISOString(),
+          storeCode: 'Lidl RO',
+          totalAmount: 15,
+          itemsLine: [
+            {
+              name: opts.name,
+              codeInput: opts.barcode,
+              quantity: opts.qty,
+              isWeight: opts.isWeight,
+              currentUnitPrice: opts.isWeight ? 40 : 15,
+              originalAmount: 15,
+            },
+          ],
+        },
+        'lidl_plus_api',
+        NOW_MS,
+      );
+
+    // Alternating every 7 days between 0.35 kg weighed ham and 1 pcs packaged prosciutto,
+    // latest buy 3 days ago (0.35 kg). Without mixed-unit normalization, averaging 0.35/7
+    // and 1/7 yields a skewed ~3.3d remaining instead of the true 4.0d remaining.
+    const receipts: Receipt[] = [
+      makeHamReceipt('H1', 31, { barcode: '2511686003501', name: 'Sunca pulpa porc', qty: 0.35, isWeight: true }),
+      makeHamReceipt('H2', 24, { barcode: '20500001', name: 'Prosciutto Cotto', qty: 1, isWeight: false }),
+      makeHamReceipt('H3', 17, { barcode: '2511686003502', name: 'Sunca pulpa porc', qty: 0.35, isWeight: true }),
+      makeHamReceipt('H4', 10, { barcode: '20500001', name: 'Prosciutto Cotto', qty: 1, isWeight: false }),
+      makeHamReceipt('H5', 3, { barcode: '2511686003503', name: 'Sunca pulpa porc', qty: 0.35, isWeight: true }),
+    ];
+
+    const forecasts = computePantryForecasts(receipts, [], [], {
+      nowMs: NOW_MS,
+      horizonDays: 5,
+    });
+    const ham = forecasts.find((f) => f.displayName === 'Sunca / Prosciutto');
+    expect(ham).toBeDefined();
+    expect(ham!.category).toBe('Meat & Fish');
+    expect(ham!.purchaseCount).toBe(5);
+    expect(ham!.avgIntervalDays).toBe(7);
+    expect(ham!.daysRemaining).toBe(4);
+    expect(ham!.urgency).toBe('running_low');
+  });
 });
+
 
 

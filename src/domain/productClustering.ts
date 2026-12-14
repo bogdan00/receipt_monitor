@@ -345,6 +345,76 @@ const STAPLE_FAMILIES: readonly StapleFamilySpec[] = [
       'baie',
     ],
   },
+  {
+    id: 'paine',
+    label: 'Paine',
+    headStems: ['paine', 'painea', 'franzela', 'toast', 'ciabatta'],
+    allowedCategories: ['Bakery'],
+    matchAnyPosition: true,
+    excludeModifiers: [
+      'pesmet',
+      'crutoane',
+      'prajitor',
+      'burger',
+      'hamburger',
+      'hotdog',
+      'croissant',
+      'cozonac',
+      'chec',
+      'crocanta',
+      'crocante',
+    ],
+  },
+  {
+    id: 'sunca',
+    label: 'Sunca / Prosciutto',
+    headStems: ['sunca', 'prosciutto', 'jambon'],
+    allowedCategories: ['Meat & Fish'],
+    matchAnyPosition: true,
+    excludeModifiers: [
+      'pizza',
+      'paste',
+      'sandwich',
+      'sandvis',
+      'salata',
+      'pate',
+      'foietaj',
+      'covrig',
+    ],
+  },
+  {
+    id: 'cascaval',
+    label: 'Cascaval / Branza Feliata',
+    headStems: ['cascaval', 'gouda', 'edam', 'cheddar', 'emmental'],
+    allowedCategories: ['Dairy'],
+    matchAnyPosition: true,
+    excludeModifiers: [
+      'pane',
+      'pizza',
+      'covrig',
+      'pateu',
+      'foietaj',
+      'paste',
+      'burger',
+      'sticks',
+    ],
+  },
+  {
+    id: 'telemea',
+    label: 'Telemea / Feta',
+    headStems: ['telemea', 'feta'],
+    allowedCategories: ['Dairy'],
+    matchAnyPosition: true,
+    excludeModifiers: ['crema', 'foietaj', 'covrig', 'salata', 'pateu'],
+  },
+  {
+    id: 'mozzarella',
+    label: 'Mozzarella',
+    headStems: ['mozzarella', 'burrata'],
+    allowedCategories: ['Dairy'],
+    matchAnyPosition: true,
+    excludeModifiers: ['sticks', 'pane', 'paste', 'salata', 'sandvis', 'sandwich'],
+  },
 ];
 
 const STEM_TO_FAMILY = new Map<string, StapleFamilySpec>();
@@ -598,8 +668,44 @@ function findMatchingFamilyForTokens(
   return null;
 }
 
+const SLICED_CHEESE_MODIFIERS = new Set([
+  'feliata',
+  'feliat',
+  'felii',
+  'sandvis',
+  'sandwich',
+  'toast',
+]);
+
+const SLICED_CHEESE_EXCLUDES = new Set([
+  'crema',
+  'pizza',
+  'covrig',
+  'pateu',
+  'foietaj',
+  'paste',
+  'pane',
+  'sticks',
+]);
+
+function matchSlicedCheeseCompound(
+  tokens: readonly string[],
+  category: string,
+): { id: string; label: string } | null {
+  if (category !== 'Dairy') return null;
+  if (!tokens.includes('branza')) return null;
+  let hasSlicedModifier = false;
+  for (const tok of tokens) {
+    if (SLICED_CHEESE_EXCLUDES.has(tok)) return null;
+    if (SLICED_CHEESE_MODIFIERS.has(tok)) hasSlicedModifier = true;
+  }
+  if (!hasSlicedModifier) return null;
+  return { id: 'cascaval', label: 'Cascaval / Branza Feliata' };
+}
+
 /**
- * Stage 1: Matches a product against curated Romanian/English fresh produce & egg families.
+ * Stage 1: Matches a product against curated Romanian/English staple families
+ * (produce, eggs, bread, deli ham, and core cheeses).
  * Rejects any disqualifying processed/culinary modifier.
  */
 export function matchStapleFamily(
@@ -610,17 +716,19 @@ export function matchStapleFamily(
   if (tokens.length === 0) return null;
 
   const matched = findMatchingFamilyForTokens(tokens, category);
-  if (!matched) return null;
-
-  const { family, matchIndex } = matched;
-  for (let i = 0; i < tokens.length; i += 1) {
-    if (i === matchIndex) continue;
-    const t = tokens[i];
-    if (GLOBAL_PROCESSED_EXCLUDES.has(t)) return null;
-    if (family.excludeModifiers && family.excludeModifiers.includes(t)) return null;
+  if (matched) {
+    const { family, matchIndex } = matched;
+    const checkProduceExcludes = category === 'Produce';
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (i === matchIndex) continue;
+      const t = tokens[i];
+      if (checkProduceExcludes && GLOBAL_PROCESSED_EXCLUDES.has(t)) return null;
+      if (family.excludeModifiers && family.excludeModifiers.includes(t)) return null;
+    }
+    return { id: family.id, label: family.label };
   }
 
-  return { id: family.id, label: family.label };
+  return matchSlicedCheeseCompound(tokens, category);
 }
 
 export interface TokenProfile {
