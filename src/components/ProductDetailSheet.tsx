@@ -48,7 +48,9 @@ export function ProductDetailSheet({
   const [manualStockInput, setManualStockInput] = useState(
     String(product.estimatedRemaining),
   );
+  const incomingAliases = aliases.filter((a) => a.intoKey === product.productKey);
   const [mergeSourceKey, setMergeSourceKey] = useState('');
+  const [mergeOpen, setMergeOpen] = useState(() => incomingAliases.length > 0);
   const [busy, setBusy] = useState(false);
   const [debugOpen, setDebugOpen] = useState(false);
   const [debugCopyMsg, setDebugCopyMsg] = useState<string | null>(null);
@@ -60,7 +62,6 @@ export function ProductDetailSheet({
   const mergeCandidates = allForecasts.filter(
     (f) => f.productKey !== product.productKey,
   );
-  const incomingAliases = aliases.filter((a) => a.intoKey === product.productKey);
 
   const runAction = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -314,12 +315,8 @@ export function ProductDetailSheet({
         {product.clusteredVariants.length > 1 && (
           <div className="card card-stack" data-testid="auto-cluster-section">
             <h3 className="section-title" style={{ fontSize: 15 }}>
-              Auto-Grouped Similar Items ({product.clusteredVariants.length})
+              Grouped Variants ({product.clusteredVariants.length})
             </h3>
-            <p className="muted-text">
-              Similar Lidl varieties or pack sizes are combined into one forecast. Tap{' '}
-              <strong>Keep Separate</strong> on any item to track it individually.
-            </p>
             <div className="history-list" data-testid="auto-cluster-variants-list">
               {product.clusteredVariants.map((variant) => (
                 <div key={variant.productKey} className="history-row">
@@ -334,8 +331,7 @@ export function ProductDetailSheet({
                   </div>
                   <button
                     type="button"
-                    className="btn-subtle"
-                    style={{ minHeight: 36, padding: '4px 10px', flexShrink: 0 }}
+                    className="btn-subtle btn-compact"
                     disabled={busy}
                     onClick={() =>
                       void runAction(() =>
@@ -359,10 +355,10 @@ export function ProductDetailSheet({
 
         {product.excludeFromClustering && (
           <div className="banner banner-info" data-testid="cluster-excluded-banner">
-            <span>This item is currently kept separate from automatic similar-item grouping.</span>
+            <span>Kept separate from automatic grouping.</span>
             <button
               type="button"
-              className="btn-subtle"
+              className="btn-subtle btn-compact"
               disabled={busy}
               onClick={() =>
                 void runAction(() =>
@@ -376,67 +372,80 @@ export function ProductDetailSheet({
               }
               data-testid="reenable-clustering-btn"
             >
-              Re-enable Auto-Grouping
+              Re-enable Grouping
             </button>
           </div>
         )}
 
-        {/* Alias Merging */}
-        <div className="card card-stack">
-          <h3 className="section-title" style={{ fontSize: 15 }}>
-            Merge Equivalent Lidl SKUs
-          </h3>
-          <p className="muted-text">
-            Combine another brand or pack size (e.g., Lapte Bio) into this staple&apos;s forecast.
-          </p>
-          {mergeCandidates.length > 0 && (
-            <div className="card-stack">
-              <select
-                aria-label="Select product to merge into this staple"
-                value={mergeSourceKey}
-                onChange={(e) => setMergeSourceKey(e.target.value)}
-                data-testid="merge-alias-select"
-              >
-                <option value="">Choose another staple to merge…</option>
-                {mergeCandidates.map((cand) => (
-                  <option key={cand.productKey} value={cand.productKey}>
-                    {cand.displayName} ({cand.purchaseCount} buys)
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={busy || !mergeSourceKey}
-                onClick={() =>
-                  void runAction(async () => {
-                    await onMergeAlias(mergeSourceKey, product.productKey);
-                    setMergeSourceKey('');
-                  })
-                }
-                data-testid="merge-alias-btn"
-              >
-                Merge into {product.displayName}
-              </button>
-            </div>
-          )}
+        {/* Alias Merging (collapsed until needed unless aliases already exist) */}
+        <div className="card">
+          <button
+            type="button"
+            className="row-between disclosure-toggle"
+            aria-expanded={mergeOpen}
+            onClick={() => setMergeOpen((prev) => !prev)}
+            data-testid="merge-sku-toggle"
+          >
+            <span className="section-title" style={{ fontSize: 15 }}>
+              Merge Equivalent SKUs
+              {incomingAliases.length > 0 ? ` (${incomingAliases.length})` : ''}
+            </span>
+            <span className="muted-text" aria-hidden="true">
+              {mergeOpen ? 'Hide ▲' : 'Show ▼'}
+            </span>
+          </button>
 
-          {incomingAliases.length > 0 && (
-            <div className="history-list" data-testid="merged-aliases-list">
-              {incomingAliases.map((alias) => (
-                <div key={alias.fromKey} className="history-row">
-                  <span>Merged: {alias.fromKey}</span>
+          {mergeOpen && (
+            <div className="card-stack disclosure-body" style={{ marginTop: 10 }}>
+              {mergeCandidates.length > 0 && (
+                <div className="card-stack">
+                  <select
+                    aria-label="Select product to merge into this staple"
+                    value={mergeSourceKey}
+                    onChange={(e) => setMergeSourceKey(e.target.value)}
+                    data-testid="merge-alias-select"
+                  >
+                    <option value="">Choose another staple to merge…</option>
+                    {mergeCandidates.map((cand) => (
+                      <option key={cand.productKey} value={cand.productKey}>
+                        {cand.displayName} ({cand.purchaseCount} buys)
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
-                    className="btn-subtle"
-                    style={{ minHeight: 36, padding: '4px 10px' }}
-                    onClick={() => void runAction(() => onRemoveAlias(alias.fromKey))}
-                    data-testid={`unmerge-${alias.fromKey}`}
+                    className="btn-primary"
+                    disabled={busy || !mergeSourceKey}
+                    onClick={() =>
+                      void runAction(async () => {
+                        await onMergeAlias(mergeSourceKey, product.productKey);
+                        setMergeSourceKey('');
+                      })
+                    }
+                    data-testid="merge-alias-btn"
                   >
-                    Unmerge
+                    Merge into {product.displayName}
                   </button>
                 </div>
-              ))}
+              )}
+
+              {incomingAliases.length > 0 && (
+                <div className="history-list" data-testid="merged-aliases-list">
+                  {incomingAliases.map((alias) => (
+                    <div key={alias.fromKey} className="history-row">
+                      <span>Merged: {alias.fromKey}</span>
+                      <button
+                        type="button"
+                        className="btn-subtle btn-compact"
+                        onClick={() => void runAction(() => onRemoveAlias(alias.fromKey))}
+                        data-testid={`unmerge-${alias.fromKey}`}
+                      >
+                        Unmerge
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

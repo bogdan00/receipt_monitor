@@ -442,7 +442,9 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     await page.getByTestId('import-json-btn').click();
     await expect(page.getByTestId('import-feedback')).toContainText(/Imported 1 new/i);
 
-    // Log a manual quick-purchase
+    // Log a manual quick-purchase (collapsed by default to keep Settings clean)
+    await expect(page.getByTestId('manual-name-input')).toBeHidden();
+    await page.getByTestId('quick-log-toggle').click();
     await page.getByTestId('manual-name-input').fill('Bellarom Cafea 500g');
     await page.getByTestId('manual-qty-input').fill('1');
     await page.getByTestId('manual-price-input').fill('21.50');
@@ -464,6 +466,7 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
 
     // Confirm Preferences stay in sync with Shop tab live
     await page.getByTestId('tab-shop').click();
+    await page.getByTestId('shop-filters-toggle').click();
     await expect(page.getByTestId('horizon-select')).toHaveValue('10');
     await expect(page.getByTestId('max-cadence-select')).toHaveValue('30');
     await expect(page.getByTestId('inactive-cutoff-select')).toHaveValue('60');
@@ -484,7 +487,9 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     await expect(page.getByTestId('update-status-feedback')).toContainText(/already on the latest version/i);
     await expect(page.getByTestId('force-refresh-btn')).toBeVisible();
 
+    // Developer Debug JSON export lives cleanly inside collapsed Advanced & Manual Setup
+    await page.getByTestId('advanced-sync-toggle').click();
     await page.getByTestId('settings-export-debug-btn').click();
-    await expect(page.getByTestId('settings-backup-feedback')).toContainText(/Debug report exported/i);
+    await expect(page.getByTestId('settings-debug-feedback')).toContainText(/Debug report exported/i);
   });
 });

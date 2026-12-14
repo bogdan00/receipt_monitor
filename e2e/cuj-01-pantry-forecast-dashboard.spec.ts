@@ -25,9 +25,11 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await expect(page.getByTestId('product-card-ean:20010088')).toBeVisible();
     await page.getByTestId('filter-all').click();
 
-    // Switch to Smart Shopping List and adjust shopping horizon
+    // Switch to Smart Shopping List and adjust shopping horizon via collapsible Filters
     await page.getByTestId('tab-shop').click();
     await expect(page.getByTestId('shopping-list-view')).toBeVisible();
+    await expect(page.getByTestId('shop-filters-panel')).toBeHidden();
+    await page.getByTestId('shop-filters-toggle').click();
 
     await page.getByTestId('horizon-select').selectOption('14');
     await expect(page.getByTestId('shopping-row-ean:20010011')).toBeVisible();
@@ -98,10 +100,11 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     // - Milk (2d overdue) appears BEFORE bread (35d overdue)
     // - Strawberries (126d overdue) and Spice (100d cadence) are both hidden in Inactive
     await page.getByTestId('tab-shop').click();
+    await expect(page.getByTestId('shopping-inactive-note')).toContainText(/2 hidden/i);
+    await page.getByTestId('shop-filters-toggle').click();
     await expect(page.getByTestId('inactive-cutoff-select')).toHaveValue('90');
     await expect(page.getByTestId('max-cadence-select')).toHaveValue('60');
     await expect(page.getByTestId('shopping-row-ean:20099901')).toHaveCount(0);
-    await expect(page.getByTestId('shopping-inactive-note')).toContainText(/2 infrequent or older/i);
 
     const shopRowIds = await page
       .locator('[data-testid^="shopping-row-"]')
@@ -123,6 +126,7 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
 
     // Switching max cadence back to 30d in Shop hides 100d spice again and persists across reload
     await page.getByTestId('tab-shop').click();
+    await page.getByTestId('shop-filters-toggle').click();
     await expect(page.getByTestId('max-cadence-select')).toHaveValue('180');
     await page.getByTestId('max-cadence-select').selectOption('30');
 
@@ -146,6 +150,7 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
 
     await page.reload();
     await page.getByTestId('tab-shop').click();
+    await page.getByTestId('shop-filters-toggle').click();
     await expect(page.getByTestId('inactive-cutoff-select')).toHaveValue('30');
     await expect(page.getByTestId('max-cadence-select')).toHaveValue('30');
     await expect(page.getByTestId('shopping-row-ean:20099901')).toHaveCount(0);
@@ -255,7 +260,7 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await page.getByTestId('load-sample-btn').click();
     await expect(page.getByTestId('pantry-dashboard')).toBeVisible();
 
-    // Auto-check triggers automatically without clicking Check Deals
+    // Auto-check triggers automatically without clicking Refresh Deals
     await expect(page.getByTestId('pantry-deals-bar')).toBeVisible();
     await expect(page.getByTestId('filter-deals')).toBeVisible();
     expect(offersCallCount).toBe(1);
@@ -277,10 +282,10 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await expect(page.getByTestId('product-active-offers')).toContainText(/Not activated yet/i);
     await page.getByTestId('close-product-detail-btn').click();
 
-    // Switch to Shopping List -> due milk has deal badge, cart-wide voucher strip is shown,
-    // and stocked coffee appears in "Stock Up — Your Staples on Sale Now"
+    // Switch to Shopping List -> due milk has deal badge, cart-wide voucher strip is shown inline,
+    // and stocked coffee appears in "Stock Up — On Sale Now"
     await page.getByTestId('tab-shop').click();
-    await expect(page.getByTestId('shopping-deals-banner')).toBeVisible();
+    await expect(page.getByTestId('shopping-header-card')).toBeVisible();
     await expect(page.getByTestId('cart-vouchers-strip')).toContainText(/20 LEI/);
     await expect(page.getByTestId('shopping-row-ean:20010011')).toHaveClass(/card-has-deal/);
     await expect(
@@ -296,7 +301,7 @@ test.describe('CUJ-01: Pantry Depletion Forecast Dashboard & Smart Shopping List
     await expect(page.getByTestId('product-card-ean:20010011')).toHaveClass(/card-has-deal/);
     expect(offersCallCount).toBe(1);
 
-    // Manual Check Deals still force-refreshes on demand
+    // Manual Refresh Deals still force-refreshes on demand
     await page.getByTestId('pantry-refresh-deals-btn').click();
     await expect.poll(() => offersCallCount).toBe(2);
   });

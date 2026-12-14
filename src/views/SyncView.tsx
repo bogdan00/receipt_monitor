@@ -179,8 +179,9 @@ export function SyncView({
   // Household device pairing feedback
   const [pairFeedback, setPairFeedback] = useState<string | null>(null);
 
-  // Collapsed Advanced / Developer settings drawer
+  // Collapsed Advanced / Developer and Quick-Log drawers
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [quickLogOpen, setQuickLogOpen] = useState(false);
 
   // App Updates & Changelog state
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -749,10 +750,6 @@ export function SyncView({
                   style={hasDeterminatePct ? { width: `${activeProgress.percent}%` } : undefined}
                 />
               </div>
-              <span className="muted-text" style={{ color: 'inherit', opacity: 0.85 }}>
-                Your Pantry and Receipts update live after each batch — feel free to browse while
-                syncing finishes.
-              </span>
             </div>
           );
         })()}
@@ -769,8 +766,8 @@ export function SyncView({
             <strong>Lidl asked for a browser security check</strong>
             <span>{captchaBlockedMsg}</span>
             <span>
-              You can log staples in 2 seconds with Quick-Log below, import a receipt file, or
-              connect once from a computer and pair this phone.
+              Use Quick-Log below, import a receipt file, or sign in once from a desktop and pair
+              this phone.
             </span>
             <button
               type="button"
@@ -844,7 +841,7 @@ export function SyncView({
 
         <div className="field-group">
           <label className="field-label" htmlFor="settings-horizon-select">
-            Shopping Horizon (days ahead)
+            Shopping Horizon
           </label>
           <select
             id="settings-horizon-select"
@@ -862,7 +859,7 @@ export function SyncView({
 
         <div className="field-group">
           <label className="field-label" htmlFor="settings-cadence-select">
-            Regular Staples Only (Max Days Between Buys)
+            Regular Staples (Max Days Between Buys)
           </label>
           <select
             id="settings-cadence-select"
@@ -880,7 +877,7 @@ export function SyncView({
 
         <div className="field-group">
           <label className="field-label" htmlFor="settings-cutoff-select">
-            Max Overdue Limit (Hide Older as Inactive)
+            Max Overdue Limit
           </label>
           <select
             id="settings-cutoff-select"
@@ -898,7 +895,7 @@ export function SyncView({
 
         <div className="field-group">
           <label className="field-label" htmlFor="settings-clustering-select">
-            Smart Similar-Item Grouping (e.g. Ardei Rosu + Ardei Capia)
+            Similar-Item Grouping
           </label>
           <select
             id="settings-clustering-select"
@@ -906,14 +903,14 @@ export function SyncView({
             onChange={(e) => onSmartClusteringChange(e.target.value === 'on')}
             data-testid="settings-clustering-select"
           >
-            <option value="on">On — Auto-group similar varieties &amp; pack sizes (Default)</option>
+            <option value="on">On — Auto-group similar varieties (Default)</option>
             <option value="off">Off — Keep every Lidl barcode separate</option>
           </select>
         </div>
 
         <div className="field-group">
           <label className="field-label" htmlFor="settings-ai-categorization-select">
-            AI Categorization &amp; Grouping (Vertex AI Gemini)
+            AI Categorization (Gemini)
           </label>
           <select
             id="settings-ai-categorization-select"
@@ -921,13 +918,13 @@ export function SyncView({
             onChange={(e) => onAiCategorizationChange(e.target.value === 'on')}
             data-testid="settings-ai-categorization-select"
           >
-            <option value="on">On — Classify unseen item names with Gemini &amp; cache locally</option>
+            <option value="on">On — Classify unseen items &amp; cache locally</option>
             <option value="off">Off — Local offline rules only</option>
           </select>
           <p className="muted-text" data-testid="ai-catalog-status">
             {aiCatalogStats.totalUnique === 0
-              ? 'Only anonymized product names are sent (no prices, dates, or stores) and cached permanently per item.'
-              : `AI catalog cache: ${aiCatalogStats.classifiedCount} / ${aiCatalogStats.totalUnique} unique items classified. Only anonymized product names are sent.`}
+              ? 'Only anonymized product names are sent and cached locally.'
+              : `AI cache: ${aiCatalogStats.classifiedCount} / ${aiCatalogStats.totalUnique} unique items classified.`}
           </p>
           {aiCategorizationEnabled && aiCatalogStats.totalUnique > 0 && (
             <div className="card-stack">
@@ -935,8 +932,7 @@ export function SyncView({
                 <div className="sync-progress-box" data-testid="ai-classify-progress">
                   <div className="row-between">
                     <span className="sync-progress-label">
-                      Classifying {aiClassifyProgress.completed} / {aiClassifyProgress.total} items
-                      with Gemini…
+                      Classifying {aiClassifyProgress.completed} / {aiClassifyProgress.total}…
                     </span>
                     <span className="sync-progress-pct">
                       {aiClassifyProgress.total > 0
@@ -995,98 +991,111 @@ export function SyncView({
           )}
         </div>
 
-        <div className="field-group">
-          <label className="field-label" htmlFor="settings-country-select">
-            Lidl Store Country
-          </label>
-          <select
-            id="settings-country-select"
-            value={country}
-            onChange={(e) => onCountryChange(e.target.value)}
-            data-testid="settings-country-select"
-          >
-            <option value="RO">Romania (RO)</option>
-            <option value="DE">Germany (DE)</option>
-            <option value="GB">UK (GB)</option>
-            <option value="PL">Poland (PL)</option>
-            <option value="NL">Netherlands (NL)</option>
-          </select>
-        </div>
-      </section>
-
-      {/* Group 3: Quick-Log & Data */}
-      <div className="settings-group-label">Data &amp; Manual Entry</div>
-      <section className="card card-stack">
-        <h2 className="section-title">Quick-Log Purchase</h2>
-        <p className="muted-text">
-          Bought milk or bread at a corner store? Log it in 2 seconds so your forecast stays accurate.
-        </p>
-        <form className="card-stack" onSubmit={(e) => void handleQuickLogSubmit(e)}>
+        {(isConnectedLidlPlus || syncMode === 'mla_cookie') && (
           <div className="field-group">
-            <label className="field-label" htmlFor="manual-name-input">
-              Product Name (include pack size like 1L or 500g)
+            <label className="field-label" htmlFor="settings-country-select">
+              Lidl Store Country
             </label>
-            <input
-              id="manual-name-input"
-              type="text"
-              placeholder="e.g. Pilos Lapte 3.5% 1L"
-              value={manualName}
-              onChange={(e) => setManualName(e.target.value)}
-              data-testid="manual-name-input"
-            />
+            <select
+              id="settings-country-select"
+              value={country}
+              onChange={(e) => onCountryChange(e.target.value)}
+              data-testid="settings-country-select"
+            >
+              <option value="RO">Romania (RO)</option>
+              <option value="DE">Germany (DE)</option>
+              <option value="GB">UK (GB)</option>
+              <option value="PL">Poland (PL)</option>
+              <option value="NL">Netherlands (NL)</option>
+            </select>
           </div>
-          <div className="two-col-grid">
-            <div className="field-group">
-              <label className="field-label" htmlFor="manual-qty-input">
-                Quantity
-              </label>
-              <input
-                id="manual-qty-input"
-                type="number"
-                step="0.1"
-                min="0.1"
-                value={manualQty}
-                onChange={(e) => setManualQty(e.target.value)}
-                data-testid="manual-qty-input"
-              />
-            </div>
-            <div className="field-group">
-              <label className="field-label" htmlFor="manual-price-input">
-                Unit Price (RON)
-              </label>
-              <input
-                id="manual-price-input"
-                type="number"
-                step="0.01"
-                min="0"
-                value={manualPrice}
-                onChange={(e) => setManualPrice(e.target.value)}
-                data-testid="manual-price-input"
-              />
-            </div>
-          </div>
-          <button
-            type="submit"
-            className="btn-primary"
-            disabled={!manualName.trim()}
-            data-testid="manual-submit-btn"
+        )}
+      </section>
+
+      {/* Group 3: Data & Manual Entry */}
+      <div className="settings-group-label">Data</div>
+      <section className="card">
+        <button
+          type="button"
+          className="row-between disclosure-toggle"
+          aria-expanded={quickLogOpen}
+          onClick={() => setQuickLogOpen((prev) => !prev)}
+          data-testid="quick-log-toggle"
+        >
+          <span className="section-title">Quick-Log Purchase</span>
+          <span className="muted-text" aria-hidden="true">
+            {quickLogOpen ? 'Hide ▲' : '+ Log ▼'}
+          </span>
+        </button>
+
+        {quickLogOpen && (
+          <form
+            className="card-stack disclosure-body"
+            style={{ marginTop: 10 }}
+            onSubmit={(e) => void handleQuickLogSubmit(e)}
           >
-            Log Purchase
-          </button>
-          {manualFeedback && (
-            <div className="banner banner-success" data-testid="manual-feedback">
-              {manualFeedback}
+            <div className="field-group">
+              <label className="field-label" htmlFor="manual-name-input">
+                Product Name
+              </label>
+              <input
+                id="manual-name-input"
+                type="text"
+                placeholder="e.g. Pilos Lapte 3.5% 1L"
+                value={manualName}
+                onChange={(e) => setManualName(e.target.value)}
+                data-testid="manual-name-input"
+              />
             </div>
-          )}
-        </form>
+            <div className="two-col-grid">
+              <div className="field-group">
+                <label className="field-label" htmlFor="manual-qty-input">
+                  Quantity
+                </label>
+                <input
+                  id="manual-qty-input"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  value={manualQty}
+                  onChange={(e) => setManualQty(e.target.value)}
+                  data-testid="manual-qty-input"
+                />
+              </div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="manual-price-input">
+                  Unit Price (RON)
+                </label>
+                <input
+                  id="manual-price-input"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={manualPrice}
+                  onChange={(e) => setManualPrice(e.target.value)}
+                  data-testid="manual-price-input"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={!manualName.trim()}
+              data-testid="manual-submit-btn"
+            >
+              Log Purchase
+            </button>
+            {manualFeedback && (
+              <div className="banner banner-success" data-testid="manual-feedback">
+                {manualFeedback}
+              </div>
+            )}
+          </form>
+        )}
       </section>
 
       <section className="card card-stack">
-        <h2 className="section-title">Backup &amp; Sample Data</h2>
-        <p className="muted-text">
-          Export or restore your local Receipt Monitor backup file, explore with sample staples, or
-          reset this device.
-        </p>
+        <h2 className="section-title">Backup &amp; Reset</h2>
         <div className="two-col-grid">
           <button
             type="button"
@@ -1126,14 +1135,6 @@ export function SyncView({
             />
           </label>
         </div>
-        <button
-          type="button"
-          className="btn-subtle"
-          onClick={() => void handleExportDebug()}
-          data-testid="settings-export-debug-btn"
-        >
-          Export Debug Report (JSON, No Secrets)
-        </button>
         {backupFeedback && (
           <div className="banner banner-success" data-testid="settings-backup-feedback">
             {backupFeedback}
@@ -1151,34 +1152,21 @@ export function SyncView({
             ))}
           </div>
         )}
-        <div className="two-col-grid">
-          <button
-            type="button"
-            className="btn-subtle"
-            onClick={() => void onLoadSampleData()}
-            data-testid="sync-load-sample-btn"
-          >
-            Load Sample Pantry
-          </button>
-          <button
-            type="button"
-            className="btn-danger"
-            onClick={() => void onClearAllData()}
-            data-testid="clear-all-data-btn"
-          >
-            Clear All Local Data
-          </button>
-        </div>
+        <button
+          type="button"
+          className="btn-danger"
+          onClick={() => void onClearAllData()}
+          data-testid="clear-all-data-btn"
+        >
+          Clear All Local Data
+        </button>
       </section>
 
       {/* Group 4: App Version, Update Now & Changelog */}
       <div className="settings-group-label">App &amp; Updates</div>
       <section className="card card-stack" data-testid="app-updates-card">
         <div className="version-row">
-          <div>
-            <h2 className="section-title">Receipt Monitor</h2>
-            <p className="muted-text">Offline-first PWA • local data stays untouched on updates</p>
-          </div>
+          <h2 className="section-title">Receipt Monitor</h2>
           <span className="version-badge" data-testid="app-version-string">
             {appVersionInfo.displayLabel}
           </span>
@@ -1253,15 +1241,8 @@ export function SyncView({
       >
         <button
           type="button"
-          className="row-between"
+          className="row-between disclosure-toggle"
           aria-expanded={advancedOpen}
-          style={{
-            width: '100%',
-            border: 'none',
-            background: 'transparent',
-            padding: 0,
-            justifyContent: 'space-between',
-          }}
           onClick={() => setAdvancedOpen((prev) => !prev)}
           data-testid="advanced-sync-toggle"
         >
@@ -1272,11 +1253,30 @@ export function SyncView({
         </button>
 
         {advancedOpen && (
-          <div className="card-stack" style={{ marginTop: 12 }}>
-            <p className="muted-text">
-              Optional settings for custom Cloud Function URLs, proxy access key overrides, manual
-              OAuth PKCE sign-in, Lidl RO web cookies, or pasting raw receipt JSON/HTML.
-            </p>
+          <div className="card-stack disclosure-body" style={{ marginTop: 10 }}>
+            <div className="two-col-grid">
+              <button
+                type="button"
+                className="btn-subtle"
+                onClick={() => void handleExportDebug()}
+                data-testid="settings-export-debug-btn"
+              >
+                Export Debug JSON
+              </button>
+              <button
+                type="button"
+                className="btn-subtle"
+                onClick={() => void onLoadSampleData()}
+                data-testid="sync-load-sample-btn"
+              >
+                Load Sample Pantry
+              </button>
+            </div>
+            {backupFeedback && backupFeedback.startsWith('Debug') && (
+              <div className="banner banner-success" data-testid="settings-debug-feedback">
+                {backupFeedback}
+              </div>
+            )}
 
             <div className="field-group">
               <label className="field-label" htmlFor="proxy-url-input">

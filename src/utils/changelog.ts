@@ -12,6 +12,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    id: '2026-12-14-streamlined-mobile-ui',
+    date: '2026-12-14',
+    title: 'Streamlined Mobile UI & Less Clutter',
+    highlights: [
+      'Shopping List now puts your items right at the top: collapsed duplicated horizon/cadence/overdue dropdowns behind a compact Filters toggle and merged cart vouchers cleanly into the header card.',
+      'Pantry folds deals status into a single inline row inside Search & Filters, turns the 3 summary counters into clickable filters, hides the Ignored chip when empty, and strips noisy confidence labels from cards.',
+      'Settings collapses Quick-Log Purchase behind a 1-tap toggle, removes the duplicate Country picker when signed out, and tucks Debug JSON & Sample Pantry into Advanced.',
+    ],
+  },
+  {
     id: '2026-12-14-active-lidl-offers-and-coupons',
     date: '2026-12-14',
     title: 'Active Lidl Offers & Personal Coupons Highlighting',

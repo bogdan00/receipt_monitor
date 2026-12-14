@@ -23,6 +23,8 @@ test.describe('CUJ-03: Product Detail, Stock Overrides & Alias Merging', () => {
     await expect(page.getByTestId('price-point-readout')).toContainText(/6\.49 RON\/L/i);
 
     // Merge "Lapte Bio 3.5% 1L" (ean:20010099) into "Pilos Lapte 3.5% 1L" (ean:20010011)
+    await expect(page.getByTestId('merge-alias-select')).toBeHidden();
+    await page.getByTestId('merge-sku-toggle').click();
     await page.getByTestId('merge-alias-select').selectOption('ean:20010099');
     await page.getByTestId('merge-alias-btn').click();
     await expect(page.getByTestId('merged-aliases-list')).toContainText('ean:20010099');

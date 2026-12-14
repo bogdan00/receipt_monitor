@@ -31,15 +31,15 @@ function formatPantryDealsSubtitle(
   offersUpdatedAt: number | null,
 ): string {
   if (offersBusy && activeOfferCount === 0 && upcomingOfferCount === 0) {
-    return 'Auto-checking this week’s Lidl offers & coupons…';
+    return 'Checking Lidl deals…';
   }
   if (activeOfferCount > 0 || upcomingOfferCount > 0) {
     const timeSuffix = offersUpdatedAt
-      ? ` · Updated ${new Date(offersUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      ? ` · ${new Date(offersUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
       : '';
-    return `${onDealCount} of your staples on deal (${activeOfferCount} active offers/coupons)${timeSuffix}`;
+    return `${onDealCount} staples on deal${timeSuffix}`;
   }
-  return 'Checks this week’s Lidl offers & your personal Lidl Plus coupons automatically.';
+  return 'Deals auto-check daily';
 }
 
 type FilterMode = 'all' | 'urgent' | 'deals' | 'stocked' | 'learning' | 'inactive';
@@ -53,23 +53,23 @@ function getOfferBadgeClass(matched: MatchedLidlOffer): string {
 function formatInactiveFilterNote(inactiveCutoffDays: number, maxCadenceDays: number): string {
   const rules: string[] = [];
   if (maxCadenceDays > 0) {
-    rules.push(`bought less often than every ${maxCadenceDays} days`);
+    rules.push(`bought less often than every ${maxCadenceDays}d`);
   }
   if (inactiveCutoffDays > 0) {
-    rules.push(`overdue by more than ${inactiveCutoffDays} days`);
+    rules.push(`overdue > ${inactiveCutoffDays}d`);
   }
   if (rules.length === 0) {
-    return 'Both frequency and overdue limits are currently off. Adjust them in Settings or Shop.';
+    return 'No frequency or overdue limits are active.';
   }
-  return `Items ${rules.join(' or ')}. Tap any item and Pin it to restore active alerts, or adjust limits in Settings.`;
+  return `Hidden (${rules.join(' or ')}). Pin any item to restore.`;
 }
 
 function formatUrgencyBadge(urgency: DepletionUrgency, daysRemaining: number | null): string {
   if (isInactiveUrgency(urgency)) return 'Inactive';
-  if (daysRemaining === null) return 'Need 2+ buys';
+  if (daysRemaining === null) return 'Learning';
   if (daysRemaining <= -1) return `${Math.abs(Math.round(daysRemaining))}d overdue`;
   if (daysRemaining <= 0) return 'Out today';
-  if (daysRemaining < 1) return '< 1 day left';
+  if (daysRemaining < 1) return '< 1d left';
   return `~${Math.round(daysRemaining)}d left`;
 }
 
@@ -138,6 +138,8 @@ export function PantryView({
     [forecasts],
   );
 
+  const ignoredCount = forecasts.length - activeForecasts.length;
+
   const stats = useMemo(() => {
     let urgent = 0;
     let stocked = 0;
@@ -176,8 +178,7 @@ export function PantryView({
       <section className="card card-stack" data-testid="empty-pantry-state">
         <h2 className="section-title">Predict when you&apos;ll run out of milk</h2>
         <p className="muted-text">
-          Connect your Lidl Plus account, log a quick purchase, or try a sample pantry to see when
-          your household will run out of everyday staples.
+          Connect Lidl Plus or load a sample pantry to forecast everyday staples automatically.
         </p>
         <div className="two-col-grid">
           <button
@@ -222,27 +223,48 @@ export function PantryView({
           ['inactive', inactiveChipLabel],
         ];
 
+  const showDealsStrip =
+    canRefreshOffers ||
+    offerMatches.activeOfferCount > 0 ||
+    offerMatches.upcomingOfferCount > 0 ||
+    Boolean(offersError);
+
   return (
     <div className="card-stack" data-testid="pantry-dashboard">
       <div className="kpi-grid">
-        <div className="kpi-box">
+        <button
+          type="button"
+          className="kpi-box"
+          aria-pressed={filter === 'urgent'}
+          onClick={() => setFilter((prev) => (prev === 'urgent' ? 'all' : 'urgent'))}
+        >
           <div className="kpi-value" data-testid="kpi-urgent-count">
             {stats.urgent}
           </div>
           <div className="kpi-label">Due ≤ {shoppingHorizonDays}d</div>
-        </div>
-        <div className="kpi-box">
+        </button>
+        <button
+          type="button"
+          className="kpi-box"
+          aria-pressed={filter === 'stocked'}
+          onClick={() => setFilter((prev) => (prev === 'stocked' ? 'all' : 'stocked'))}
+        >
           <div className="kpi-value" data-testid="kpi-stocked-count">
             {stats.stocked}
           </div>
           <div className="kpi-label">Stocked</div>
-        </div>
-        <div className="kpi-box">
+        </button>
+        <button
+          type="button"
+          className="kpi-box"
+          aria-pressed={filter === 'all'}
+          onClick={() => setFilter('all')}
+        >
           <div className="kpi-value" data-testid="kpi-total-count">
             {stats.activeTotal}
           </div>
-          <div className="kpi-label">Active Items</div>
-        </div>
+          <div className="kpi-label">Active</div>
+        </button>
       </div>
 
       {activeForecasts.length === 0 && receiptCount > 0 && (
@@ -255,76 +277,71 @@ export function PantryView({
         </div>
       )}
 
-      {(canRefreshOffers || offerMatches.activeOfferCount > 0 || offerMatches.upcomingOfferCount > 0) && (
-        <div className="card card-stack" data-testid="pantry-deals-bar">
-          <div className="row-between">
-            <div style={{ minWidth: 0 }}>
-              <strong>Lidl Active Deals</strong>
-              <div className="muted-text">
-                {formatPantryDealsSubtitle(
-                  stats.onDeal,
-                  offerMatches.activeOfferCount,
-                  offerMatches.upcomingOfferCount,
-                  offersBusy,
-                  offersUpdatedAt,
-                )}
-              </div>
-            </div>
-            {canRefreshOffers && (
-              <button
-                type="button"
-                className="btn-subtle"
-                style={{ minHeight: 36, padding: '6px 12px', flexShrink: 0 }}
-                disabled={offersBusy}
-                onClick={onRefreshOffers}
-                data-testid="pantry-refresh-deals-btn"
-              >
-                {offersBusy ? 'Checking…' : 'Check Deals'}
-              </button>
-            )}
-          </div>
-          {offersError && (
-            <div className="banner banner-warning" data-testid="pantry-deals-error">
-              {offersError}
-            </div>
-          )}
-        </div>
-      )}
-
       <div className="card card-stack">
         <input
           type="search"
           aria-label="Search pantry staples"
-          placeholder="Search staples (e.g. Lapte, Ouă, Cafea)…"
+          placeholder="Search staples (Lapte, Ouă, Cafea)…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           data-testid="pantry-search-input"
         />
-        <div className="row-between">
-          <div className="chip-row" role="group" aria-label="Filter by urgency">
-            {filterChips.map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                className="filter-chip"
-                aria-pressed={filter === key}
-                data-testid={`filter-${key}`}
-                onClick={() => setFilter(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="filter-chip"
-            aria-pressed={showIgnored}
-            data-testid="toggle-show-ignored"
-            onClick={() => setShowIgnored((v) => !v)}
-          >
-            {showIgnored ? 'Hide ignored' : 'Show ignored'}
-          </button>
+        <div className="chip-row" role="group" aria-label="Filter by urgency">
+          {filterChips.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className="filter-chip"
+              aria-pressed={filter === key}
+              data-testid={`filter-${key}`}
+              onClick={() => setFilter(key)}
+            >
+              {label}
+            </button>
+          ))}
+          {(ignoredCount > 0 || showIgnored) && (
+            <button
+              type="button"
+              className="filter-chip"
+              aria-pressed={showIgnored}
+              data-testid="toggle-show-ignored"
+              onClick={() => setShowIgnored((v) => !v)}
+            >
+              {showIgnored ? 'Hide ignored' : `Ignored (${ignoredCount})`}
+            </button>
+          )}
         </div>
+
+        {showDealsStrip && (
+          <div className="inline-deals-row" data-testid="pantry-deals-bar">
+            <span className="muted-text">
+              {formatPantryDealsSubtitle(
+                stats.onDeal,
+                offerMatches.activeOfferCount,
+                offerMatches.upcomingOfferCount,
+                offersBusy,
+                offersUpdatedAt,
+              )}
+            </span>
+            {canRefreshOffers && (
+              <button
+                type="button"
+                className="btn-subtle btn-compact"
+                disabled={offersBusy}
+                onClick={onRefreshOffers}
+                data-testid="pantry-refresh-deals-btn"
+              >
+                {offersBusy ? 'Checking…' : 'Refresh Deals'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {offersError && (
+          <div className="banner banner-warning" data-testid="pantry-deals-error">
+            {offersError}
+          </div>
+        )}
 
         {filter === 'inactive' && (
           <p className="muted-text" data-testid="inactive-filter-note">
@@ -365,7 +382,7 @@ export function PantryView({
                         {item.purchaseCount} {item.purchaseCount === 1 ? 'buy' : 'buys'}
                       </span>
                       {item.avgIntervalDays !== null && (
-                        <span>every ~{item.avgIntervalDays}d</span>
+                        <span>~{item.avgIntervalDays}d cycle</span>
                       )}
                       {item.clusteredVariants.length > 1 && (
                         <span data-testid="variant-count-meta">
@@ -402,12 +419,9 @@ export function PantryView({
 
                 <div className="product-meta">
                   <span>
-                    Est. left: <strong>{formatQty(item.estimatedRemaining, item.unit)}</strong>
+                    <strong>{formatQty(item.estimatedRemaining, item.unit)}</strong> left
                   </span>
-                  {item.predictedRunoutDate && (
-                    <span>Runout: {item.predictedRunoutDate}</span>
-                  )}
-                  <span>Confidence: {item.confidence}</span>
+                  {item.predictedRunoutDate && <span>Out {item.predictedRunoutDate}</span>}
                 </div>
               </button>
             );
