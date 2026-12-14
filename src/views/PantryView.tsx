@@ -64,7 +64,7 @@ function matchesFilter(
   hasSearchQuery: boolean,
   hasDeal: boolean,
 ): boolean {
-  if (filter === 'deals') return hasDeal;
+  if (filter === 'deals') return hasDeal && (hasSearchQuery || !isInactiveUrgency(urgency));
   if (filter === 'inactive') return isInactiveUrgency(urgency);
   if (filter === 'all') {
     // Keep default All view focused on active staples; searching still surfaces inactive items
@@ -123,11 +123,12 @@ export function PantryView({
     let inactive = 0;
     let onDeal = 0;
     for (const item of activeForecasts) {
-      if (offerMatches.anyDealProductKeys.has(item.productKey)) onDeal += 1;
+      const inactiveItem = isInactiveUrgency(item.urgency);
+      if (!inactiveItem && offerMatches.anyDealProductKeys.has(item.productKey)) onDeal += 1;
       const meta = classifyDepletionUrgency(item.urgency);
       if (meta.isActionable) urgent += 1;
       else if (item.urgency === 'stocked') stocked += 1;
-      else if (isInactiveUrgency(item.urgency)) inactive += 1;
+      else if (inactiveItem) inactive += 1;
     }
     return {
       urgent,

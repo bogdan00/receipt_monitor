@@ -84,22 +84,28 @@ function matchCorePantryStaple(displayName: string, category: string): string | 
   const norm = normalizeTextKey(displayName);
   if (!norm) return null;
 
+  const isBakedOrSnack =
+    /\b(biscuiti|vafe|wafe|napolitane|cozonac|croissant|briosa|fursecuri|prajitura|tort|inghetata|bomboane|caramele|covrigei|covrig|placinta|foietaj|patiserie|cornuri|grisine|crutoane|sticks|saratele|chips|crackers|ciocolata|cacao)\b/.test(
+      norm,
+    );
+  if (isBakedOrSnack) return null;
+
   if (category === 'Dairy') {
     if (
       /\blapte\b/.test(norm) &&
-      !/\b(ciocolata|cacao|praf|condensat|soia|ovaz|migdale|cocos|vegetal|bautura|crema|branza|cascaval|telemea|burrata|mozzarella|mozarella)\b/.test(
+      !/\b(praf|condensat|soia|ovaz|migdale|cocos|vegetal|bautura|crema|branza|cascaval|telemea|burrata|mozzarella|mozarella)\b/.test(
         norm,
       )
     ) {
       return 'core:lapte';
     }
-    if (/\bunt\b/.test(norm) && !/\b(arahide|migdale|caju|cacao|corp|shea|biscuiti|croissant)\b/.test(norm)) {
+    if (/\bunt\b/.test(norm) && !/\b(arahide|migdale|caju|corp|shea)\b/.test(norm)) {
       return 'core:unt';
     }
-    if (/\biaurt\b/.test(norm) && !/\b(ciocolata|bautura|prajitura|sos)\b/.test(norm)) {
+    if (/\biaurt\b/.test(norm) && !/\b(bautura|sos)\b/.test(norm)) {
       return 'core:iaurt';
     }
-    if (/\bsmantana\b/.test(norm) && !/\b(chips|sos|paste)\b/.test(norm)) {
+    if (/\bsmantana\b/.test(norm) && !/\b(sos|paste|branza|branzica|cascaval)\b/.test(norm)) {
       return 'core:smantana';
     }
   }
@@ -107,7 +113,9 @@ function matchCorePantryStaple(displayName: string, category: string): string | 
   if (
     /\bulei\b/.test(norm) &&
     /\b(floarea|soarelui|masline|rapita)\b/.test(norm) &&
-    !/\b(ton|sardine|peste|macrou|hering|masline\s+verzi|masline\s+negre)\b/.test(norm)
+    !/\b(ton|sardine|peste|macrou|hering|masline\s+verzi|masline\s+negre|paine|focaccia|sos|maioneza|conserva)\b/.test(
+      norm,
+    )
   ) {
     return 'core:ulei';
   }

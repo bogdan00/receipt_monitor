@@ -344,6 +344,56 @@ describe('Lidl Active Offer & Coupon Matching (CUJ-01)', () => {
     expect(summary.matchesByProductKey.get('fam:oua')).toBeUndefined();
   });
 
+  it('never matches baked goods or snacks mentioning milk, butter, or oil to dairy/oil deals', () => {
+    const snackForecasts: ProductForecast[] = [
+      makeForecast({
+        productKey: 'ean:bisc',
+        displayName: 'Biscuiti fragezi lapte',
+        category: 'Dairy',
+      }),
+      makeForecast({
+        productKey: 'ean:vafe',
+        displayName: 'Vafe cu unt insiropa',
+        category: 'Dairy',
+      }),
+      makeForecast({
+        productKey: 'ean:covrigei',
+        displayName: 'Covrigei ulei de masline',
+        category: 'Snacks & Sweets',
+      }),
+    ];
+    const offers: LidlOffer[] = [
+      makeOffer({
+        id: 'coupon:milk',
+        source: 'lidl_plus_coupon',
+        title: 'Lapte integral de vacă',
+        brand: 'CĂMARA NOASTRĂ',
+        discountLabel: '-15%',
+        discountPercent: 15,
+        price: null,
+        oldPrice: null,
+      }),
+      makeOffer({
+        id: 'offer:butter',
+        title: 'Unt de masă 65%',
+        brand: 'PILOS',
+        discountLabel: '-27%',
+        discountPercent: 27,
+        price: 4.49,
+      }),
+      makeOffer({
+        id: 'offer:oil',
+        title: 'Ulei de floarea-soarelui 5L',
+        discountLabel: '-12%',
+        discountPercent: 12,
+        price: 34.99,
+      }),
+    ];
+
+    const summary = matchOffersToForecasts(snackForecasts, offers, NOW_MS);
+    expect(summary.matchesByProductKey.size).toBe(0);
+  });
+
   it('formats compact deal badges and date ranges cleanly', () => {
     expect(formatOfferDateRange('2026-12-14', '2026-12-20')).toBe('14.12–20.12');
     expect(
