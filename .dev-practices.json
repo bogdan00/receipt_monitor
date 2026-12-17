@@ -1,0 +1,20 @@
+{
+  "upstreamRepo": "bogdan00/dev_practices",
+  "syncedCommit": "7cfab4c",
+  "lastSyncedDate": "2026-12-17",
+  "managedFiles": {
+    "src/formal/core/exprIr.ts": "starter/formal/exprIr.ts",
+    "src/formal/core/z3ExprCompiler.ts": "starter/formal/z3ExprCompiler.ts",
+    "src/formal/core/modelChecker.ts": "starter/formal/modelChecker.ts",
+    "src/formal/core/algebra.ts": "starter/formal/algebra.ts",
+    "src/formal/core/z3Prover.ts": "starter/formal/z3Prover.ts",
+    "e2e/fixtures.ts": "starter/e2e/fixtures.ts",
+    "e2e/single-cpu-chromium.sh": "starter/e2e/single-cpu-chromium.sh",
+    ".githooks/post-commit": "starter/hooks/post-commit",
+    ".githooks/pre-push": "starter/hooks/pre-push",
+    "scripts/runAffectedTests.mjs": "starter/hooks/runAffectedTests.mjs",
+    "src/utils/fetchWithTimeout.ts": "starter/utils/fetchWithTimeout.ts",
+    "gcp-function/src/retryPolicy.ts": "starter/utils/retryPolicy.ts",
+    "src/utils/pwaInstall.ts": "starter/utils/pwaInstall.ts"
+  }
+}
