@@ -243,3 +243,23 @@ export function clearSavedRefreshToken(): void {
     // Ignore storage restrictions
   }
 }
+
+const KEY_CONSUMED_PAIR_FINGERPRINT = 'receipt_monitor.consumed_pair_fp';
+
+export function loadConsumedPairingFingerprint(): string {
+  return safeStorageGet(KEY_CONSUMED_PAIR_FINGERPRINT) ?? '';
+}
+
+export function saveConsumedPairingFingerprint(rawEncoded: string): void {
+  const clean = rawEncoded.trim();
+  if (!clean) return;
+  safeStorageSet(KEY_CONSUMED_PAIR_FINGERPRINT, clean);
+}
+
+export function clearConsumedPairingFingerprint(): void {
+  try {
+    window.localStorage.removeItem(KEY_CONSUMED_PAIR_FINGERPRINT);
+  } catch {
+    // Ignore storage restrictions
+  }
+}

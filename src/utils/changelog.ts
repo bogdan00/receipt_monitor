@@ -12,6 +12,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    id: '2026-12-17-install-pwa-with-session',
+    date: '2026-12-17',
+    title: 'Install as App (PWA) with Automatic Login Carry-Over',
+    highlights: [
+      'Added an Install App (Keep Login) button in Settings → App & Updates so you can install Receipt Monitor to your Home Screen or Dock without signing in again.',
+      'Solves Safari isolated Web App storage (iOS Add to Home Screen & macOS Add to Dock) by attaching an obfuscated #pair= bootstrap token to both the dynamic manifest and URL bar, then automatically syncing your receipts on first launch.',
+      'Protects rotated Lidl Plus refresh tokens on every subsequent cold launch of the installed app and adds a crisp 180×180 Home Screen icon.',
+    ],
+  },
+  {
     id: '2026-12-14-streamlined-mobile-ui',
     date: '2026-12-14',
     title: 'Streamlined Mobile UI & Less Clutter',

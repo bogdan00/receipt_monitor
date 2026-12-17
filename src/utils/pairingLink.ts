@@ -16,6 +16,10 @@ import {
 export interface PairingPayload {
   refreshToken: string;
   country: string;
+  /** When true (PWA install carry-over), automatically starts syncing on first launch */
+  autoSync?: boolean;
+  /** Raw encoded payload after `#pair=`, used to avoid re-applying a stale bookmark fragment after token rotation */
+  rawEncoded: string;
 }
 
 const PAIR_PREFIX = '#pair=';
@@ -39,24 +43,37 @@ function fromBase64Url(input: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-export function buildPairingFragment(refreshToken: string, country: string = 'RO'): string {
+export function buildPairingFragment(
+  refreshToken: string,
+  country: string = 'RO',
+  options?: { autoSync?: boolean },
+): string {
   const cleanToken = refreshToken.trim();
   if (!cleanToken) return '';
   const obf = encodeObfuscatedKey(cleanToken);
-  const envelope = JSON.stringify({
+  const envelopeObj: {
+    v: number;
+    c: string;
+    t: ObfuscatedKeyPayload;
+    a?: 1;
+  } = {
     v: 1,
     c: /^[A-Za-z]{2}$/.test(country.trim()) ? country.trim().toUpperCase() : 'RO',
     t: obf,
-  });
-  return `${PAIR_PREFIX}${toBase64Url(envelope)}`;
+  };
+  if (options?.autoSync) {
+    envelopeObj.a = 1;
+  }
+  return `${PAIR_PREFIX}${toBase64Url(JSON.stringify(envelopeObj))}`;
 }
 
 export function buildPairingUrl(
   baseUrl: string,
   refreshToken: string,
   country: string = 'RO',
+  options?: { autoSync?: boolean },
 ): string {
-  const fragment = buildPairingFragment(refreshToken, country);
+  const fragment = buildPairingFragment(refreshToken, country, options);
   if (!fragment) return '';
   const cleanBase = baseUrl.split('#')[0];
   return `${cleanBase}${fragment}`;
@@ -74,6 +91,7 @@ export function parsePairingFragment(hash: string): PairingPayload | null {
       v?: number;
       c?: string;
       t?: ObfuscatedKeyPayload;
+      a?: number;
     };
     if (parsed.v !== 1 || !parsed.t) return null;
     const refreshToken = decodeObfuscatedKey(parsed.t).trim();
@@ -82,7 +100,12 @@ export function parsePairingFragment(hash: string): PairingPayload | null {
       typeof parsed.c === 'string' && /^[A-Za-z]{2}$/.test(parsed.c)
         ? parsed.c.toUpperCase()
         : 'RO';
-    return { refreshToken, country };
+    return {
+      refreshToken,
+      country,
+      autoSync: parsed.a === 1 ? true : undefined,
+      rawEncoded: encoded,
+    };
   } catch {
     return null;
   }

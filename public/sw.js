@@ -3,7 +3,7 @@ const CACHE_NAME = 'receipt-monitor-__BUILD_VERSION__';
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['./', './manifest.webmanifest', './icon.svg'])).catch(() => undefined),
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(['./', './manifest.webmanifest', './icon.svg', './apple-touch-icon.png'])).catch(() => undefined),
   );
 });
 

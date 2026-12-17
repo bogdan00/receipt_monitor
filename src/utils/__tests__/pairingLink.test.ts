@@ -16,13 +16,37 @@ describe('pairingLink (#pair= fragment handoff)', () => {
 
     const hash = url.slice(url.indexOf('#'));
     const parsed = parsePairingFragment(hash);
-    expect(parsed).toEqual({ refreshToken: token, country: 'RO' });
-
-    // Also tolerates full URL with trailing copied text/whitespace
-    expect(parsePairingFragment(`${url} — Open on your phone\n`)).toEqual({
+    expect(parsed).toMatchObject({
       refreshToken: token,
       country: 'RO',
     });
+    expect(parsed?.autoSync).toBeUndefined();
+    expect(parsed?.rawEncoded.length).toBeGreaterThan(10);
+
+    // Also tolerates full URL with trailing copied text/whitespace
+    expect(parsePairingFragment(`${url} — Open on your phone\n`)).toMatchObject({
+      refreshToken: token,
+      country: 'RO',
+      rawEncoded: parsed?.rawEncoded,
+    });
+  });
+
+  it('round-trips autoSync=true for PWA install session carry-over', () => {
+    const token = 'lidl-pwa-install-token-77';
+    const url = buildPairingUrl('https://bogdan00.github.io/receipt_monitor/', token, 'RO', {
+      autoSync: true,
+    });
+
+    expect(url).toContain('#pair=');
+    expect(url).not.toContain(token);
+
+    const parsed = parsePairingFragment(url);
+    expect(parsed).toMatchObject({
+      refreshToken: token,
+      country: 'RO',
+      autoSync: true,
+    });
+    expect(parsed?.rawEncoded.length).toBeGreaterThan(10);
   });
 
   it('returns null for non-pairing or malformed hashes', () => {

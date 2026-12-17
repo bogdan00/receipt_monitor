@@ -30,8 +30,10 @@ import {
   upsertReceipts,
 } from './storage/db';
 import {
+  clearConsumedPairingFingerprint,
   clearSavedRefreshToken,
   loadAiCategorizationEnabled,
+  loadConsumedPairingFingerprint,
   loadCountryCode,
   loadInactiveCutoffDays,
   loadMaxCadenceDays,
@@ -44,6 +46,7 @@ import {
   loadSyncMode,
   loadThemePreference,
   saveAiCategorizationEnabled,
+  saveConsumedPairingFingerprint,
   saveCountryCode,
   saveInactiveCutoffDays,
   saveMaxCadenceDays,
@@ -92,6 +95,11 @@ import {
 } from './sync/syncProgress';
 import { classifySyncStatus } from './utils/statusClassifier';
 import { parsePairingFragment } from './utils/pairingLink';
+import {
+  disarmPwaInstallSession,
+  isRunningAsInstalledPwa,
+  type BeforeInstallPromptEvent,
+} from './utils/pwaInstall';
 import { buildAppDebugReport } from './utils/debugExport';
 import { PantryView } from './views/PantryView';
 import { ShoppingListView } from './views/ShoppingListView';
@@ -147,6 +155,9 @@ export function App() {
   } | null>(null);
   const [offersBusy, setOffersBusy] = useState(false);
   const [offersError, setOffersError] = useState<string | null>(null);
+  const [isInstalledPwa, setIsInstalledPwa] = useState<boolean>(() => isRunningAsInstalledPwa());
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
 
   // Synchronous refs eliminate stale-closure races when auto-syncing immediately after sign-in or pairing
   const refreshTokenRef = useRef(refreshToken);
@@ -156,6 +167,7 @@ export function App() {
   const aiCategorizationEnabledRef = useRef(aiCategorizationEnabled);
   const aiClassifyInFlightRef = useRef(false);
   const offersInFlightRef = useRef(false);
+  const pendingAutoSyncAfterInstallRef = useRef(false);
   refreshTokenRef.current = refreshToken;
   rememberSessionRef.current = rememberSession;
   countryRef.current = country;
@@ -187,6 +199,25 @@ export function App() {
     setSyncCheckpoint(snapshot.syncCheckpoint);
   }, []);
 
+  // Capture Chromium beforeinstallprompt & appinstalled lifecycle events globally
+  useEffect(() => {
+    const onBeforeInstallPrompt = (ev: Event) => {
+      ev.preventDefault();
+      setDeferredInstallPrompt(ev as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setIsInstalledPwa(true);
+      setDeferredInstallPrompt(null);
+      disarmPwaInstallSession();
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
   // Boot: run idempotent crash recovery BEFORE loading UI data, and consume any #pair= fragment
   useEffect(() => {
     let active = true;
@@ -198,6 +229,17 @@ export function App() {
       } catch {
         // Ignore history restriction
       }
+
+      // On iOS/macOS Safari, cold-launching an installed PWA re-opens its bookmarked start_url
+      // containing the original #pair= fragment. Ignore it if already consumed so Lidl's newer
+      // rotated refresh_token is never overwritten!
+      const alreadyConsumed =
+        loadConsumedPairingFingerprint() === paired.rawEncoded &&
+        loadSavedRefreshToken().trim().length > 0;
+      if (alreadyConsumed) {
+        return;
+      }
+
       refreshTokenRef.current = paired.refreshToken;
       countryRef.current = paired.country;
       syncModeRef.current = 'lidl_plus';
@@ -210,8 +252,15 @@ export function App() {
       rememberSessionRef.current = true;
       saveRememberSessionPref(true);
       saveRefreshToken(paired.refreshToken);
-      setPairingNotice('Phone paired with Lidl Plus! Tap Sync Receipts to import your history.');
-      setActiveTab('sync');
+      saveConsumedPairingFingerprint(paired.rawEncoded);
+
+      if (paired.autoSync) {
+        pendingAutoSyncAfterInstallRef.current = true;
+        setPairingNotice('Session carried over — syncing your Lidl receipts now.');
+      } else {
+        setPairingNotice('Phone paired with Lidl Plus! Tap Sync Receipts to import your history.');
+        setActiveTab('sync');
+      }
     };
 
     consumePairingHash();
@@ -569,6 +618,15 @@ export function App() {
     onDataChanged: reloadFromDb,
   });
 
+  // When launched for the first time as an installed PWA carrying a #pair= session (autoSync=true),
+  // automatically start syncing receipts + active deals right after boot completes.
+  useEffect(() => {
+    if (!bootReady || !pendingAutoSyncAfterInstallRef.current) return;
+    pendingAutoSyncAfterInstallRef.current = false;
+    if (!resolveProxyBaseUrl(proxyUrl) || !refreshTokenRef.current.trim()) return;
+    coordinator.triggerSync('user');
+  }, [bootReady, refreshToken, coordinator, proxyUrl]);
+
   const aiCatalogStats = useMemo(() => {
     const plan = collectUnclassifiedCatalogItems(receipts, aliases, llmCatalog, false);
     return {
@@ -760,7 +818,25 @@ export function App() {
     refreshTokenRef.current = '';
     setRefreshToken('');
     clearSavedRefreshToken();
+    clearConsumedPairingFingerprint();
+    disarmPwaInstallSession();
     setPairingNotice(null);
+  };
+
+  const handleTriggerNativeInstall = async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
+    if (!deferredInstallPrompt) return 'unavailable';
+    try {
+      await deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      setDeferredInstallPrompt(null);
+      if (choice.outcome === 'accepted') {
+        setIsInstalledPwa(true);
+      }
+      return choice.outcome;
+    } catch {
+      setDeferredInstallPrompt(null);
+      return 'unavailable';
+    }
   };
 
   const getOrCreateProduct = (
@@ -949,6 +1025,8 @@ export function App() {
     refreshTokenRef.current = '';
     setRefreshToken('');
     clearSavedRefreshToken();
+    clearConsumedPairingFingerprint();
+    disarmPwaInstallSession();
     setPairingNotice(null);
     closeOverlay();
     await reloadFromDb();
@@ -1131,6 +1209,9 @@ export function App() {
                 onManualQuickLog={handleManualQuickLog}
                 onLoadSampleData={handleLoadSampleData}
                 onClearAllData={handleClearAllData}
+                isInstalledPwa={isInstalledPwa}
+                canNativeInstall={deferredInstallPrompt !== null}
+                onTriggerNativeInstall={handleTriggerNativeInstall}
               />
             )}
           </>

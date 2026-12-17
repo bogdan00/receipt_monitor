@@ -10,6 +10,12 @@ import {
 import { classifySyncStatus } from '../utils/statusClassifier';
 import { buildPairingUrl } from '../utils/pairingLink';
 import {
+  armPwaInstallWithSession,
+  detectInstallPlatform,
+  disarmPwaInstallSession,
+  type PwaInstallPlatform,
+} from '../utils/pwaInstall';
+import {
   checkAndApplyAppUpdate,
   getCurrentAppVersion,
   type AppUpdateResult,
@@ -52,6 +58,19 @@ function getAiBannerClass(tone: 'success' | 'danger' | 'info'): string {
   if (tone === 'success') return 'banner banner-success';
   if (tone === 'danger') return 'banner banner-danger';
   return 'banner banner-info';
+}
+
+function getInstallPlatformInstructions(platform: PwaInstallPlatform, hasToken: boolean): string {
+  const carryNote = hasToken
+    ? ' Your Lidl Plus login is attached and will auto-sync on first launch.'
+    : '';
+  if (platform === 'ios_safari') {
+    return `1. Tap Safari's Share button (⎋) below → 2. Tap "Add to Home Screen" (leave "Open as Web App" on).${carryNote}`;
+  }
+  if (platform === 'macos_safari') {
+    return `1. Click File → "Add to Dock" (or Share ⎋ → "Add to Dock").${carryNote}`;
+  }
+  return `Open your browser menu and choose "Install App" or "Add to Home Screen".${carryNote}`;
 }
 
 export interface SyncViewProps {
@@ -109,6 +128,9 @@ export interface SyncViewProps {
   onManualQuickLog: (name: string, qty: number, unitPrice: number) => Promise<void>;
   onLoadSampleData: () => Promise<void>;
   onClearAllData: () => Promise<void>;
+  isInstalledPwa: boolean;
+  canNativeInstall: boolean;
+  onTriggerNativeInstall: () => Promise<'accepted' | 'dismissed' | 'unavailable'>;
 }
 
 interface ActiveMfaPrompt {
@@ -166,6 +188,9 @@ export function SyncView({
   onManualQuickLog,
   onLoadSampleData,
   onClearAllData,
+  isInstalledPwa,
+  canNativeInstall,
+  onTriggerNativeInstall,
 }: SyncViewProps) {
   // Mobile-first non-technical Lidl Plus sign-in state
   const [email, setEmail] = useState('');
@@ -183,11 +208,17 @@ export function SyncView({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [quickLogOpen, setQuickLogOpen] = useState(false);
 
-  // App Updates & Changelog state
+  // App Updates, Changelog & PWA Install state
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateResult, setUpdateResult] = useState<AppUpdateResult | null>(null);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
+  const [installGuide, setInstallGuide] = useState<{
+    armedUrl: string;
+    hasToken: boolean;
+    copied: boolean;
+  } | null>(null);
+  const [installNotice, setInstallNotice] = useState<string | null>(null);
 
   // Advanced manual PKCE state
   const [pkceAuthUrl, setPkceAuthUrl] = useState<string | null>(null);
@@ -468,6 +499,56 @@ export function SyncView({
     setBackupFeedback(`Debug report exported (${Math.max(1, Math.round(json.length / 1024))} KB, secrets excluded).`);
   };
 
+  const handleInstallPwa = async () => {
+    setInstallNotice(null);
+    const activeToken = isConnectedLidlPlus ? refreshToken.trim() : '';
+    const armed = armPwaInstallWithSession({
+      refreshToken: activeToken,
+      country,
+      themeColor: theme === 'pitch-oled' ? '#000000' : '#0050aa',
+    });
+
+    if (canNativeInstall) {
+      const outcome = await onTriggerNativeInstall();
+      if (outcome === 'accepted') {
+        setInstallGuide(null);
+        setInstallNotice(
+          armed.hasToken
+            ? 'Installing Receipt Monitor with your Lidl Plus session attached.'
+            : 'Installing Receipt Monitor as an app.',
+        );
+        return;
+      }
+      if (outcome === 'dismissed') {
+        disarmPwaInstallSession();
+        setInstallGuide(null);
+        return;
+      }
+    }
+
+    setInstallGuide({
+      armedUrl: armed.armedUrl,
+      hasToken: armed.hasToken,
+      copied: false,
+    });
+  };
+
+  const handleCopyInstallLink = async () => {
+    if (!installGuide?.armedUrl) return;
+    try {
+      await navigator.clipboard.writeText(installGuide.armedUrl);
+      setInstallGuide((prev) => (prev ? { ...prev, copied: true } : prev));
+    } catch {
+      setInstallNotice('Unable to access clipboard — you can still use Share → Add to Home Screen directly.');
+    }
+  };
+
+  const handleDisarmInstall = () => {
+    disarmPwaInstallSession();
+    setInstallGuide(null);
+    setInstallNotice(null);
+  };
+
   const renderConnectionBody = () => {
     if (isConnectedLidlPlus) {
       return (
@@ -518,6 +599,8 @@ export function SyncView({
               className="btn-subtle"
               onClick={() => {
                 setPairFeedback(null);
+                setInstallGuide(null);
+                setInstallNotice(null);
                 onDisconnectLidl();
               }}
               data-testid="disconnect-lidl-btn"
@@ -1162,20 +1245,77 @@ export function SyncView({
         </button>
       </section>
 
-      {/* Group 4: App Version, Update Now & Changelog */}
+      {/* Group 4: App Version, Install App, Update Now & Changelog */}
       <div className="settings-group-label">App &amp; Updates</div>
       <section className="card card-stack" data-testid="app-updates-card">
         <div className="version-row">
-          <h2 className="section-title">Receipt Monitor</h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <h2 className="section-title">Receipt Monitor</h2>
+            {isInstalledPwa && (
+              <span className="pill pill-success" data-testid="pwa-installed-badge">
+                Installed App ✓
+              </span>
+            )}
+          </div>
           <span className="version-badge" data-testid="app-version-string">
             {appVersionInfo.displayLabel}
           </span>
         </div>
 
-        <div className="two-col-grid">
+        {!isInstalledPwa && (
           <button
             type="button"
             className="btn-primary"
+            onClick={() => void handleInstallPwa()}
+            data-testid="install-pwa-btn"
+          >
+            {isConnectedLidlPlus ? 'Install App (Keep Login)' : 'Install App'}
+          </button>
+        )}
+
+        {installNotice && (
+          <div className="banner banner-success" data-testid="pwa-install-notice">
+            {installNotice}
+          </div>
+        )}
+
+        {installGuide && (
+          <div className="banner banner-info card-stack" data-testid="pwa-install-guide">
+            <strong>
+              {installGuide.hasToken
+                ? 'Ready to Install (Login Attached ✓)'
+                : 'Add to Home Screen / Dock'}
+            </strong>
+            <span>
+              {getInstallPlatformInstructions(detectInstallPlatform(), installGuide.hasToken)}
+            </span>
+            <div className="two-col-grid">
+              {installGuide.hasToken && (
+                <button
+                  type="button"
+                  className="btn-subtle"
+                  onClick={() => void handleCopyInstallLink()}
+                  data-testid="pwa-install-copy-btn"
+                >
+                  {installGuide.copied ? 'Link Copied ✓' : 'Copy Transfer Link'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-subtle"
+                onClick={handleDisarmInstall}
+                data-testid="pwa-install-disarm-btn"
+              >
+                Done / Clear URL
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="two-col-grid">
+          <button
+            type="button"
+            className="btn-subtle"
             disabled={checkingUpdate}
             onClick={() => void handleUpdateNow(false)}
             data-testid="update-now-btn"

@@ -492,4 +492,169 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
     await page.getByTestId('settings-export-debug-btn').click();
     await expect(page.getByTestId('settings-debug-feedback')).toContainText(/Debug report exported/i);
   });
+
+  test('installs PWA from Settings with session carry-over, auto-syncs on first launch, and preserves rotated tokens', async ({
+    page,
+    browser,
+  }) => {
+    const MOCK_PROXY = 'https://mock-proxy.example.test';
+    const INITIAL_TOKEN = 'safari-tab-refresh-token-101';
+    const ROTATED_TOKEN = 'lidl-rotated-refresh-token-202';
+    const seenSyncTokens: string[] = [];
+
+    const setupMockProxy = async (targetPage: typeof page) => {
+      await targetPage.route(`${MOCK_PROXY}/**`, async (route) => {
+        const url = route.request().url();
+        if (url.endsWith('/sync')) {
+          const body = route.request().postDataJSON() as { refreshToken?: string };
+          seenSyncTokens.push(body.refreshToken ?? '');
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              tickets: [
+                {
+                  id: 'PWA-CARRY-1',
+                  date: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+                  storeCode: 'Lidl Bucuresti PWA',
+                  currency: { code: 'RON' },
+                  totalAmount: 14.5,
+                  itemsLine: [
+                    {
+                      name: 'PILOS LAPTE 3.5% 1L',
+                      codeInput: '20077701',
+                      quantity: 2,
+                      currentUnitPrice: 7.25,
+                      originalAmount: 14.5,
+                    },
+                  ],
+                },
+              ],
+              nativeOnlyCount: 0,
+              totalCount: 1,
+              hasMore: false,
+              nextPage: null,
+              refreshToken: ROTATED_TOKEN,
+              diagnostics: [],
+            }),
+          });
+          return;
+        }
+        if (url.endsWith('/offers')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ offers: [], fetchedAt: Date.now() }),
+          });
+          return;
+        }
+        await route.fulfill({ status: 404, body: '{}' });
+      });
+
+      await targetPage.addInitScript((proxyUrl: string) => {
+        window.__RECEIPT_MONITOR_PROXY_URL__ = proxyUrl;
+      }, MOCK_PROXY);
+    };
+
+    await setupMockProxy(page);
+
+    // 1. Sign into Safari browser tab via pairing fragment
+    const pairFragment = buildPairingFragment(INITIAL_TOKEN, 'RO');
+    await page.goto(`./${pairFragment}`);
+    await expect(page.getByTestId('lidl-connected-banner')).toBeVisible();
+
+    // 2. Tap "Install App (Keep Login)" in Settings -> App & Updates
+    const installBtn = page.getByTestId('install-pwa-btn');
+    await installBtn.scrollIntoViewIfNeeded();
+    await expect(installBtn).toBeVisible();
+    await expect(installBtn).toContainText(/Install App \(Keep Login\)/i);
+    await installBtn.click();
+
+    await expect(page.getByTestId('pwa-install-guide')).toBeVisible();
+    await expect(page.getByTestId('pwa-install-guide')).toBeInViewport();
+    await expect(page.getByTestId('pwa-install-guide')).toContainText(/Login Attached/i);
+
+    // Verify BOTH dynamic manifest start_url and browser URL hash carry obfuscated #pair=
+    const armedInfo = await page.evaluate(() => {
+      const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+      const href = link?.getAttribute('href') ?? '';
+      const prefix = 'data:application/manifest+json;charset=utf-8,';
+      const manifest = href.startsWith(prefix)
+        ? (JSON.parse(decodeURIComponent(href.slice(prefix.length))) as {
+            id?: string;
+            start_url?: string;
+          })
+        : null;
+      return {
+        hash: window.location.hash,
+        manifestId: manifest?.id ?? '',
+        manifestStartUrl: manifest?.start_url ?? '',
+      };
+    });
+
+    expect(armedInfo.hash).toContain('#pair=');
+    expect(armedInfo.hash).not.toContain(INITIAL_TOKEN);
+    expect(armedInfo.manifestStartUrl).toContain('#pair=');
+    expect(armedInfo.manifestStartUrl).not.toContain(INITIAL_TOKEN);
+    expect(armedInfo.manifestId).toMatch(/^http/);
+
+    // Disarm restores static manifest and clears URL bar hash cleanly
+    await page.getByTestId('pwa-install-disarm-btn').click();
+    await expect(page.getByTestId('pwa-install-guide')).toBeHidden();
+    const disarmedState = await page.evaluate(() => ({
+      href: document.querySelector<HTMLLinkElement>('link[rel="manifest"]')?.getAttribute('href'),
+      hash: window.location.hash,
+    }));
+    expect(disarmedState.href).toBe('./manifest.webmanifest');
+    expect(disarmedState.hash).toBe('');
+
+    // 3. Simulate opening the newly installed Safari Home Screen / Dock Web App
+    //    in a brand-new isolated storage container at the armed manifest start_url!
+    const installedContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+    });
+    const installedPage = await installedContext.newPage();
+    try {
+      await setupMockProxy(installedPage);
+      await installedPage.goto(armedInfo.manifestStartUrl);
+
+      // Hash is stripped immediately and auto-sync imports receipts with ZERO clicks!
+      await expect(installedPage.getByTestId('product-card-ean:20077701')).toBeVisible();
+      const postLaunchHash = await installedPage.evaluate(() => window.location.hash);
+      expect(postLaunchHash).toBe('');
+      expect(seenSyncTokens).toEqual([INITIAL_TOKEN]);
+
+      // 4. Simulate a second cold launch of the iOS Home Screen app at the EXACT SAME
+      //    bookmarked start_url (carrying the old INITIAL_TOKEN). It MUST keep ROTATED_TOKEN!
+      await installedPage.goto(armedInfo.manifestStartUrl);
+      await installedPage.getByTestId('tab-sync').click();
+      await expect(installedPage.getByTestId('lidl-connected-banner')).toBeVisible();
+      await installedPage.getByTestId('sync-now-btn').click();
+      await expect(installedPage.getByTestId('sync-success-banner')).toBeVisible();
+      expect(seenSyncTokens).toEqual([INITIAL_TOKEN, ROTATED_TOKEN]);
+    } finally {
+      await installedContext.close();
+    }
+
+    // 5. On Chromium where beforeinstallprompt fires, clicking Install App invokes native .prompt()
+    await page.evaluate(() => {
+      (window as unknown as { __nativePromptCalls?: number }).__nativePromptCalls = 0;
+      const ev = new Event('beforeinstallprompt', { cancelable: true }) as Event & {
+        prompt: () => Promise<void>;
+        userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+      };
+      ev.prompt = async () => {
+        (window as unknown as { __nativePromptCalls?: number }).__nativePromptCalls =
+          ((window as unknown as { __nativePromptCalls?: number }).__nativePromptCalls ?? 0) + 1;
+      };
+      ev.userChoice = Promise.resolve({ outcome: 'accepted', platform: 'web' });
+      window.dispatchEvent(ev);
+    });
+    await page.getByTestId('install-pwa-btn').click();
+    const promptCalls = await page.evaluate(
+      () => (window as unknown as { __nativePromptCalls?: number }).__nativePromptCalls ?? 0,
+    );
+    expect(promptCalls).toBe(1);
+    await expect(page.getByTestId('pwa-install-notice')).toContainText(/session attached/i);
+  });
 });
