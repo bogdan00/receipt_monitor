@@ -624,13 +624,19 @@ test.describe('CUJ-02: Lidl RO Receipt Sync (GCP Proxy), JSON Import & Quick-Log
       expect(postLaunchHash).toBe('');
       expect(seenSyncTokens).toEqual([INITIAL_TOKEN]);
 
-      // 4. Simulate a second cold launch of the iOS Home Screen app at the EXACT SAME
-      //    bookmarked start_url (carrying the old INITIAL_TOKEN). It MUST keep ROTATED_TOKEN!
-      await installedPage.goto(armedInfo.manifestStartUrl);
-      await installedPage.getByTestId('tab-sync').click();
-      await expect(installedPage.getByTestId('lidl-connected-banner')).toBeVisible();
-      await installedPage.getByTestId('sync-now-btn').click();
-      await expect(installedPage.getByTestId('sync-success-banner')).toBeVisible();
+      // 4. Simulate a true cold launch of the iOS Home Screen app (fresh page in same isolated storage)
+      //    at the EXACT SAME bookmarked start_url carrying the old INITIAL_TOKEN. It MUST keep ROTATED_TOKEN!
+      const coldLaunchPage = await installedContext.newPage();
+      await setupMockProxy(coldLaunchPage);
+      await coldLaunchPage.goto(armedInfo.manifestStartUrl);
+      await coldLaunchPage.getByTestId('tab-sync').click();
+      await expect(coldLaunchPage.getByTestId('lidl-connected-banner')).toBeVisible();
+      await Promise.all([
+        coldLaunchPage.waitForResponse((r) => r.url().endsWith('/sync') && r.status() === 200),
+        coldLaunchPage.getByTestId('sync-now-btn').click(),
+      ]);
+      await expect(coldLaunchPage.getByTestId('sync-now-btn')).toBeEnabled();
+      await expect(coldLaunchPage.getByTestId('sync-success-banner')).toBeVisible();
       expect(seenSyncTokens).toEqual([INITIAL_TOKEN, ROTATED_TOKEN]);
     } finally {
       await installedContext.close();
